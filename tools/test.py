@@ -11,17 +11,252 @@ import mmcv
 import os
 import torch
 import warnings
-from mmcv import Config, DictAction
-from mmcv.cnn import fuse_conv_bn
-from mmcv.parallel import MMDataParallel, MMDistributedDataParallel
-from mmcv.runner import (get_dist_info, init_dist, load_checkpoint,
-                         wrap_fp16_model)
+# from mmcv import Config, DictAction
+try:
+     # MMEngine / MMCV 2.x
+     from mmengine.config import Config, DictAction
+except Exception:
+     # Legacy MMCV 1.x fallback
+     from mmcv import Config, DictAction
 
-from mmdet3d.apis import single_gpu_test
-from mmdet3d.datasets import build_dataloader, build_dataset
-from mmdet3d.models import build_detector
-from mmdet.apis import multi_gpu_test, set_random_seed
-from mmdet.datasets import replace_ImageToTensor
+from mmcv.cnn import fuse_conv_bn
+# from mmcv.parallel import MMDataParallel, MMDistributedDataParallel
+ # MMCV 2.x no longer has mmcv.parallel; fall back to torch wrappers
+try:
+     from mmcv.parallel import MMDataParallel, MMDistributedDataParallel  # old MMCV 1.x
+except Exception:
+     from torch.nn.parallel import DataParallel as MMDataParallel
+     from torch.nn.parallel import DistributedDataParallel as MMDistributedDataParallel
+ 
+# is_module_wrapper helper (used by some test scripts)
+# try:
+#      from mmcv.parallel import is_module_wrapper  # old MMCV 1.x
+# except Exception:
+#      import torch.nn.parallel as tnp
+#      def is_module_wrapper(m):
+#          return isinstance(m, (tnp.DataParallel, tnp.DistributedDataParallel))
+
+
+
+# from mmcv.runner import (get_dist_info, init_dist, load_checkpoint,
+#                          wrap_fp16_model)
+from mmengine.dist import get_dist_info, init_dist, get_rank, get_world_size
+from mmengine.runner.checkpoint import load_checkpoint
+
+# from mmdet3d.apis import single_gpu_test
+from plugin.track.util.apis_test import single_gpu_test
+
+
+# from mmdet3d.datasets import build_dataloader, build_dataset
+from mmdet3d.registry import DATASETS  # MMEngine registry
+from torch.utils.data import DataLoader, RandomSampler, SequentialSampler
+from torch.utils.data._utils.collate import default_collate
+
+def build_dataset(cfg):
+    """Build a dataset from its cfg dict via MMEngine registry."""
+    return DATASETS.build(cfg)
+
+def build_dataloader(dataset,
+                     samples_per_gpu=1,
+                     workers_per_gpu=2,
+                     dist=False,
+                     shuffle=False,
+                     seed=None):
+    """Simple PyTorch DataLoader wrapper matching old signature."""
+    sampler = RandomSampler(dataset) if shuffle else SequentialSampler(dataset)
+    return DataLoader(
+        dataset,
+        batch_size=samples_per_gpu,
+        num_workers=workers_per_gpu,
+        sampler=sampler,
+        collate_fn=custom_collate_fn,
+        pin_memory=True,
+        persistent_workers=(workers_per_gpu > 0),
+        drop_last=False,
+    )
+
+# from mmdet3d.models import build_detector
+from plugin.track.util.mmdet3d_buiilder import build_detector
+from mmengine.registry import init_default_scope
+from mmdet3d.registry import MODELS
+# force-import your plugin so its @MODELS.register_module() decorators execute
+# put this near the top of tools/test.py
+import os, sys, importlib
+from mmengine.registry import init_default_scope
+from mmdet3d.registry import MODELS
+
+init_default_scope('mmdet3d')
+
+# ensure project root is on sys.path
+repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if repo_root not in sys.path:
+    sys.path.insert(0, repo_root)
+
+# --- import only the modules that declare @MODELS.register_module ---
+importlib.import_module('plugin.track.models.dense_heads.petr_head')        # registers PETRAssoTrackingHead
+importlib.import_module('plugin.track.models.detectors.mutr_mvx_two_stage') # your detector base
+importlib.import_module('plugin.track.models.trackers.tracker')             # AlternatingDetAssoCamTracker
+# Import attention modules to register them
+importlib.import_module('plugin.track.models.attentions.petr_attention')    # registers PETRMultiheadAttention
+importlib.import_module('plugin.track.models.attentions.detr3d_attention')  # registers Detr3DCrossAtten
+importlib.import_module('plugin.track.models.attentions.masked_self_attention')  # registers MaskedDetectionAndTrackSelfAttention
+importlib.import_module('plugin.track.models.attentions.association_network')  # registers association network components
+# Disable flash attention for better compatibility
+# importlib.import_module('plugin.track.models.attentions.flash_attention')  # registers FlashMHA
+# Import transformer modules to register them
+importlib.import_module('plugin.track.models.transformers.petr_transformer')  # registers PETRAssoTrackingTransformer
+importlib.import_module('plugin.track.models.transformers.detr3d_transformer')  # registers DETR3D transformer components
+# Import dense head modules to register them
+importlib.import_module('plugin.track.models.dense_heads.detr3d_head')  # registers DETR3DAssoTrackingHead
+# Import backbone and neck modules to register them
+importlib.import_module('plugin.track.models.backbones.vov_net_cp')  # registers VoVNetCP backbone
+importlib.import_module('plugin.track.models.necks.cp_fpn')  # registers CPFPN neck
+# Import loss modules to register them
+importlib.import_module('plugin.track.models.losses.parallel_matcher')  # registers ParallelMatcher
+importlib.import_module('plugin.track.models.losses.clip_matcher')  # registers ClipMatcher
+# Import utils modules to register them
+importlib.import_module('plugin.track.models.utils.positional_encoding')  # registers positional encoding components
+importlib.import_module('plugin.track.models.utils.assigner')  # registers assigner components
+# Import core components to register them
+importlib.import_module('plugin.track.core.bbox.coders.bbox_coder')  # registers DETRTrack3DCoder
+importlib.import_module('plugin.track.core.bbox.match_costs.match_cost')  # registers match cost components
+# Import dataset components to register them
+importlib.import_module('plugin.track.datasets.nusc_track_dataset')  # registers NuScenesTrackDataset
+# Import pipeline components to register them
+importlib.import_module('plugin.track.datasets.pipelines.mutr_pipelines')  # registers pipeline components
+importlib.import_module('plugin.track.datasets.pipelines.transforms_3d')  # registers transform components
+# (add others you need: datasets, transforms, etc., but DO NOT import plugin.track.api.*)
+# -------------------------------------------------------------------
+
+# quick sanity check:
+print('Has PETRAssoTrackingHead? ', 'PETRAssoTrackingHead' in MODELS.module_dict)
+
+# Import and register mmdet losses with global registry
+try:
+    from mmdet.models.losses import FocalLoss, L1Loss
+    MODELS.register_module(name='FocalLoss', module=FocalLoss)
+    MODELS.register_module(name='L1Loss', module=L1Loss)
+    print('Registered mmdet losses with global registry')
+except ImportError:
+    print('Warning: Could not import mmdet losses')
+
+
+def custom_collate_fn(batch):
+    """Custom collate function to handle DataContainer objects and other edge cases."""
+    from plugin.track.util.data_container import DataContainer
+    
+    if not batch:
+        return batch
+    
+    elem = batch[0]
+    if isinstance(elem, dict):
+        return {key: custom_collate_fn([d[key] for d in batch]) for key in elem}
+    elif isinstance(elem, DataContainer):
+        if elem.stack:
+            # Stack the data if stack=True
+            data = [item.data for item in batch]
+            if isinstance(data[0], torch.Tensor):
+                return DataContainer(torch.stack(data), stack=elem.stack, 
+                                   padding_value=elem.padding_value, 
+                                   cpu_only=elem.cpu_only, 
+                                   pad_dims=elem.pad_dims)
+            else:
+                return DataContainer(data, stack=elem.stack, 
+                                   padding_value=elem.padding_value, 
+                                   cpu_only=elem.cpu_only, 
+                                   pad_dims=elem.pad_dims)
+        else:
+            # Don't stack if stack=False
+            return DataContainer([item.data for item in batch], stack=elem.stack, 
+                               padding_value=elem.padding_value, 
+                               cpu_only=elem.cpu_only, 
+                               pad_dims=elem.pad_dims)
+    elif isinstance(elem, (int, float, str, bool, type(None))):
+        # For primitive types, just return the list
+        return batch
+    elif isinstance(elem, type):
+        # For type objects, just return the list
+        return batch
+    elif isinstance(elem, list):
+        # For lists, try to collate each element
+        try:
+            return [custom_collate_fn([b[i] for b in batch]) for i in range(len(elem))]
+        except:
+            # If that fails, just return the list
+            return batch
+    else:
+        # For other types, try default collate, but fall back to list if it fails
+        try:
+            return torch.utils.data.dataloader.default_collate(batch)
+        except:
+            # If default collate fails, just return the batch as a list
+            return batch
+
+
+def _build_detector(cfg, test_cfg=None):
+    cfg = cfg.copy()
+    if test_cfg is not None and 'test_cfg' not in cfg:
+        cfg['test_cfg'] = test_cfg
+    return MODELS.build(cfg)
+
+
+
+
+# from mmdet.apis import multi_gpu_test, set_random_seed
+# set_random_seed moved in MMEngine-era; provide a robust fallback
+try:
+    # some MMEngine builds expose it here
+    from mmengine.utils.dl_utils import set_random_seed as _set_seed
+except Exception:
+    try:
+    # others re-export under mmengine.utils
+         from mmengine.utils import set_random_seed as _set_seed
+    except Exception:
+         # last-resort: define our own
+         def _set_seed(seed, deterministic=False):
+             import random, numpy as np, torch
+             random.seed(seed)
+             np.random.seed(seed)
+             torch.manual_seed(seed)
+             if torch.cuda.is_available():
+                 torch.cuda.manual_seed_all(seed)
+             if deterministic:
+                 torch.backends.cudnn.deterministic = True
+                 torch.backends.cudnn.benchmark = False
+
+# def import_all_plugin_modules():
+#     import pkgutil, importlib, plugin.track as plg
+#     for m in pkgutil.walk_packages(plg.__path__, prefix=plg.__name__ + '.'):
+#         importlib.import_module(m.name)
+
+# import_all_plugin_modules()
+
+def multi_gpu_test(model, data_loader, tmpdir=None, gpu_collect=False):
+    # We’re not launching distributed here; just reuse single-GPU loop.
+    return single_gpu_test(model, data_loader, show=False, out_dir=None)
+
+# from mmdet.datasets import replace_ImageToTensor
+def replace_ImageToTensor(pipeline):
+    """Upgrade legacy pipeline entries to MMEngine-era packs.
+
+    - 'ImageToTensor'            -> 'PackDetInputs'
+    - 'DefaultFormatBundle'      -> 'PackDetInputs'
+    - 'DefaultFormatBundle3D'    -> 'Pack3DDetInputs'
+    Leaves everything else unchanged.
+    """
+    patched = []
+    for t in pipeline:
+        t = dict(t)  # shallow copy
+        typ = t.get('type', '')
+        if typ == 'ImageToTensor':
+            t['type'] = 'PackDetInputs'
+        elif typ == 'DefaultFormatBundle':
+            t['type'] = 'PackDetInputs'
+        elif typ == 'DefaultFormatBundle3D':
+            t['type'] = 'Pack3DDetInputs'
+        patched.append(t)
+    return patched
+
 
 
 def parse_args():
@@ -184,7 +419,9 @@ def main():
 
     # set random seeds
     if args.seed is not None:
-        set_random_seed(args.seed, deterministic=args.deterministic)
+        # set_random_seed(args.seed, deterministic=args.deterministic)
+        _set_seed(args.seed, deterministic=args.deterministic)
+
 
     # build the dataloader
     dataset = build_dataset(cfg.data.test)
@@ -197,7 +434,10 @@ def main():
 
     # build the model and load checkpoint
     cfg.model.train_cfg = None
-    model = build_detector(cfg.model, test_cfg=cfg.get('test_cfg'))
+    # model = build_detector(cfg.model, test_cfg=cfg.get('test_cfg'))
+    model = _build_detector(cfg.model, test_cfg=cfg.get('test_cfg'))
+    # print('Model built:', type(model))
+    
     fp16_cfg = cfg.get('fp16', None)
     if fp16_cfg is not None:
         wrap_fp16_model(model)
@@ -229,7 +469,14 @@ def main():
         if args.out:
             print(f'\nwriting results to {args.out}')
             pkl_filename = os.path.join(args.out, 'results.pkl')
-            mmcv.dump(outputs, pkl_filename)
+            # Use mmengine.dump if available, else fallback to pickle
+            try:
+                from mmengine.fileio import dump as mm_dump
+                mm_dump(outputs, pkl_filename)
+            except Exception:
+                import pickle
+                with open(pkl_filename, 'wb') as f:
+                    pickle.dump(outputs, f)
             kwargs.update({'jsonfile_prefix': args.out})
         if args.format_only:
             dataset.format_results(outputs, **kwargs)

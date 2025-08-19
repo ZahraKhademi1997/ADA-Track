@@ -11,19 +11,52 @@
 
 
 import torch
+import torch.nn as nn
+
 from mmcv.cnn.bricks.transformer import (BaseTransformerLayer,
                                          TransformerLayerSequence,
                                          build_transformer_layer_sequence)
-from mmdet.models.utils.builder import TRANSFORMER
-from mmcv.cnn import build_norm_layer, xavier_init
-from mmcv.runner.base_module import BaseModule, ModuleList
-from mmcv.cnn.bricks.registry import TRANSFORMER_LAYER, TRANSFORMER_LAYER_SEQUENCE
+
+from mmdet3d.registry import MODELS   # use 3D registry
+
+# from mmdet.models.utils.builder import TRANSFORMER
+from mmcv.cnn import build_norm_layer
+from mmengine.model import xavier_init
+
+import torch.nn.init as init
+# Custom xavier_init function - no longer needed since we import from mmengine
+# def xavier_init(module):
+#     if isinstance(module, (nn.Conv2d, nn.Linear)):
+#         init.xavier_normal_(module.weight)
+#         if module.bias is not None:
+#             init.constant_(module.bias, 0)
+
+
+# from mmcv.runner.base_module import BaseModule, ModuleList
+# from mmcv.cnn.bricks.registry import TRANSFORMER_LAYER, TRANSFORMER_LAYER_SEQUENCE
+
+try:
+    from mmengine.model import BaseModule
+except Exception:
+    from mmcv.runner.base_module import BaseModule
+class ModuleList(BaseModule, nn.ModuleList):
+    """ModuleList in openmmlab.
+
+    Args:
+        modules (iterable, optional): an iterable of modules to add.
+        init_cfg (dict, optional): Initialization config dict.
+    """
+
+    def __init__(self, modules=None, init_cfg=None):
+        BaseModule.__init__(self, init_cfg)
+        nn.ModuleList.__init__(self, modules)
 
 import copy
 import torch.utils.checkpoint as cp
 
 from plugin.track.core.bbox.util import denormalize_bbox
-from plugin.track.models.attentions.association_network import ASSO_NET
+# Use global MODELS registry instead of local ASSO_NET
+# from plugin.track.models.attentions.association_network import ASSO_NET
 
 def inverse_sigmoid(x, eps=1e-5):
     """Inverse function of sigmoid.
@@ -43,7 +76,8 @@ def inverse_sigmoid(x, eps=1e-5):
     x2 = (1 - x).clamp(min=eps)
     return torch.log(x1 / x2)
     
-@TRANSFORMER.register_module()
+# @TRANSFORMER.register_module()
+@MODELS.register_module()
 class PETRAssoTrackingTransformer(BaseModule):
     """Implements the DETR transformer.
     Following the official DETR implementation, this module copy-paste
@@ -76,7 +110,7 @@ class PETRAssoTrackingTransformer(BaseModule):
         # follow the official DETR to init parameters
         for m in self.modules():
             if hasattr(m, 'weight') and m.weight.dim() > 1:
-                xavier_init(m, distribution='uniform')
+                xavier_init(m)
         self._is_init = True
 
 
@@ -136,7 +170,8 @@ class PETRAssoTrackingTransformer(BaseModule):
         memory = memory.reshape(n, h, w, bs, c).permute(3, 0, 4, 1, 2)
         return  out_dec, memory, inter_edge_index, inter_edge_attr
 
-@TRANSFORMER_LAYER_SEQUENCE.register_module()
+# @TRANSFORMER_LAYER_SEQUENCE.register_module()
+@MODELS.register_module()
 class PETRAssoTrackingTransformerDecoder(TransformerLayerSequence):
     """Implements the decoder in DETR transformer.
     Args:
@@ -163,7 +198,7 @@ class PETRAssoTrackingTransformerDecoder(TransformerLayerSequence):
             self.post_norm = None
         self.asso_layers = ModuleList()
         for i in range(self.num_layers):
-            self.asso_layers.append(ASSO_NET.build(association_network))
+            self.asso_layers.append(MODELS.build(association_network))
 
     def _build_det_track_graph(self, track_boxes, track_logits, det_boxes, det_logits, dist_thresh=10.0):
         # Box encoding: x, y, w, l, z, h, sin, cos, v_x, v_y
@@ -287,7 +322,8 @@ class PETRAssoTrackingTransformerDecoder(TransformerLayerSequence):
 
         return torch.stack(intermediate), intermediate_edge_index, intermediate_edge_attr
 
-@TRANSFORMER_LAYER.register_module()
+# @TRANSFORMER_LAYER.register_module()
+@MODELS.register_module()
 class PETRTransformerDecoderLayer(BaseTransformerLayer):
     """Implements decoder layer in DETR transformer.
     Args:

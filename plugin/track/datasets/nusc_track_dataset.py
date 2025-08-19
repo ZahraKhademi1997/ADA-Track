@@ -22,11 +22,31 @@ import copy
 from typing import List, Tuple, Union
 
 from nuscenes.eval.tracking.evaluate import TrackingEval
-from mmdet.datasets import DATASETS
-from mmdet3d.core import show_result
-from mmdet3d.core.bbox import Box3DMode, Coord3DMode, LiDARInstance3DBoxes
-from mmdet3d.core.bbox import get_box_type
-from mmdet3d.datasets.pipelines import Compose
+# from mmdet.datasets import DATASETS
+try:
+    # preferred for 3D projects on the new stack
+    from mmdet3d.registry import DATASETS
+except Exception:
+    try:
+        # mmdet 3.x (2D registry path)
+        from mmdet.registry import DATASETS
+    except Exception:
+        # legacy mmdet 2.x
+        from mmdet.datasets import DATASETS
+        
+# from mmdet3d.core import show_result
+from plugin.track.util.core.visualizer import show_result
+# from mmdet3d.core.bbox import Box3DMode, Coord3DMode, LiDARInstance3DBoxes
+from plugin.track.util.bbox_3d.box_3d_mode import Box3DMode
+from plugin.track.util.bbox_3d.lidar_box3d import LiDARInstance3DBoxes
+from plugin.track.util.bbox_3d.coord_3d_mode import Coord3DMode
+
+# from mmdet3d.core.bbox import get_box_type
+from mmdet3d.structures.bbox_3d import get_box_type
+
+# from mmdet3d.datasets.pipelines import Compose
+from mmengine.dataset import Compose
+
 from torch.utils.data import Dataset
 import torch
 from pyquaternion import Quaternion
@@ -329,7 +349,9 @@ class NuScenesTrackDataset(Dataset):
         Returns:
             list[dict]: List of annotations sorted by timestamps.
         """
-        data = mmcv.load(ann_file)
+        from mmengine.fileio import load
+        data = load(ann_file)
+        # data = mmcv.load(ann_file)
         data_infos = list(sorted(data['infos'], key=lambda e: e['timestamp']))
         data_infos = data_infos[::self.load_interval]
         self.metadata = data['metadata']
@@ -646,7 +668,18 @@ class NuScenesTrackDataset(Dataset):
         mapped_class_names = self.CLASSES
 
         print('Start to convert detection format...')
-        for sample_id, det in enumerate(mmcv.track_iter_progress(results)):
+        try:
+            from mmengine import track_iter_progress as _track
+            iterator = _track(results)
+        except Exception:
+            try:
+                from mmengine.logging import print_log  # noqa: F401
+                from mmengine import track_iter_progress as _track2
+                iterator = _track2(results)
+            except Exception:
+                # Fallback: no progress bar
+                iterator = results
+        for sample_id, det in enumerate(iterator):
             annos = []
             sample_token = self.data_infos[sample_id]['token']
             if det is None:
@@ -702,10 +735,20 @@ class NuScenesTrackDataset(Dataset):
             'results': nusc_annos,
         }
 
-        mmcv.mkdir_or_exist(jsonfile_prefix)
+        try:
+            from mmengine import mkdir_or_exist as _mkdir
+            _mkdir(jsonfile_prefix)
+        except Exception:
+            mmcv.mkdir_or_exist(jsonfile_prefix)
         res_path = osp.join(jsonfile_prefix, 'results_nusc.json')
         print('Results writes to', res_path)
-        mmcv.dump(nusc_submissions, res_path, indent=4)
+        try:
+            from mmengine.fileio import dump as mm_dump
+            mm_dump(nusc_submissions, res_path, indent=4)
+        except Exception:
+            import json
+            with open(res_path, 'w') as f:
+                json.dump(nusc_submissions, f, indent=4)
         return res_path
 
     def _evaluate_single(self,
@@ -728,6 +771,17 @@ class NuScenesTrackDataset(Dataset):
         """
         from nuscenes import NuScenes
         from nuscenes.eval.detection.evaluate import NuScenesEval
+        # Pandas >=2 removed DataFrame.append; older nuScenes code still uses it
+        try:
+            import pandas as pd  # noqa: F401
+            if not hasattr(pd.DataFrame, 'append'):
+                def _df_append(self, other, ignore_index=False, verify_integrity=False, sort=False):
+                    import pandas as _pd
+                    return _pd.concat([self, other], ignore_index=ignore_index,
+                                      verify_integrity=verify_integrity, sort=sort)
+                pd.DataFrame.append = _df_append  # type: ignore[attr-defined]
+        except Exception:
+            pass
 
         output_dir = osp.join(*osp.split(result_path)[:-1])
 
@@ -754,7 +808,17 @@ class NuScenesTrackDataset(Dataset):
             metrics = nusc_eval.main()
 
         # record metrics
-        metrics = mmcv.load(osp.join(output_dir, 'metrics_summary.json'))
+        metrics_path = osp.join(output_dir, 'metrics_summary.json')
+        try:
+            from mmengine.fileio import load as mm_load
+            metrics = mm_load(metrics_path)
+        except Exception:
+            try:
+                metrics = mmcv.load(metrics_path)
+            except Exception:
+                import json
+                with open(metrics_path, 'r') as f:
+                    metrics = json.load(f)
         print(metrics)
         detail = dict()
         metric_prefix = f'{result_name}_NuScenes'

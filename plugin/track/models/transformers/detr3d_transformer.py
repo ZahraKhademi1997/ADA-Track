@@ -13,17 +13,39 @@ import copy
 import torch
 import torch.nn as nn
 from mmcv.cnn.bricks.transformer import build_transformer_layer_sequence
-from mmcv.runner.base_module import BaseModule, ModuleList
+# from mmcv.runner.base_module import BaseModule, ModuleList
+try:
+    from mmengine.model import BaseModule
+except Exception:
+    from mmcv.runner.base_module import BaseModule
+class ModuleList(BaseModule, nn.ModuleList):
+    """ModuleList in openmmlab.
 
-from mmcv.cnn.bricks.registry import TRANSFORMER_LAYER_SEQUENCE
+    Args:
+        modules (iterable, optional): an iterable of modules to add.
+        init_cfg (dict, optional): Initialization config dict.
+    """
+
+    def __init__(self, modules=None, init_cfg=None):
+        BaseModule.__init__(self, init_cfg)
+        nn.ModuleList.__init__(self, modules)
+
+
+from mmdet3d.registry import MODELS   # use 3D registry
+
+# from mmcv.cnn.bricks.registry import TRANSFORMER_LAYER_SEQUENCE
 from mmcv.cnn.bricks.transformer import TransformerLayerSequence
-from mmdet.models.utils.builder import TRANSFORMER
-from mmdet.models.utils.transformer import inverse_sigmoid
+# from mmdet.models.utils.builder import TRANSFORMER
+
+# from mmdet.models.utils.transformer import inverse_sigmoid
+from plugin.track.util.mmdet_util import inverse_sigmoid
 
 from plugin.track.core.bbox.util import denormalize_bbox
-from plugin.track.models.attentions.association_network import ASSO_NET
+# Use global MODELS registry instead of local ASSO_NET
+# from plugin.track.models.attentions.association_network import ASSO_NET
 
-@TRANSFORMER.register_module()
+# @TRANSFORMER.register_module()
+@MODELS.register_module()
 class DETR3DAssoTrackingTransformer(BaseModule):
     """Implements the DeformableDETR transformer. 
         Specially designed for track: keep xyz trajectory, and 
@@ -140,7 +162,8 @@ class DETR3DAssoTrackingTransformer(BaseModule):
 
         return inter_states, inter_references, inter_box_sizes, inter_edge_index, inter_edge_attr
 
-@TRANSFORMER_LAYER_SEQUENCE.register_module()
+# @TRANSFORMER_LAYER_SEQUENCE.register_module()
+@MODELS.register_module()
 class DETR3DAssoTrackingTransformerDecoder(TransformerLayerSequence):
     """Implements the decoder in DETR transformer.
     Args:
@@ -159,7 +182,7 @@ class DETR3DAssoTrackingTransformerDecoder(TransformerLayerSequence):
         self.return_intermediate = return_intermediate
         self.asso_layers = ModuleList()
         for i in range(self.num_layers):
-            self.asso_layers.append(ASSO_NET.build(association_network))
+            self.asso_layers.append(MODELS.build(association_network))
         
 
     # TODO: refractor -> graph build class

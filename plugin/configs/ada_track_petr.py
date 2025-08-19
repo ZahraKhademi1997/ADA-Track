@@ -97,6 +97,10 @@ model = dict(
         with_multiview=True,
         position_range=[-61.2, -61.2, -10.0, 61.2, 61.2, 10.0],
         normedlinear=False,
+        # losses from the 2D (mmdet) registry
+        loss_cls=dict(type='mmdet.FocalLoss', use_sigmoid=True, gamma=2.0, alpha=0.25, loss_weight=2.0),
+        loss_bbox=dict(type='mmdet.L1Loss', loss_weight=0.25),
+        bbox_coder=dict(type='mmdet.DistancePointBBoxCoder'),
         transformer=dict(
             type='PETRAssoTrackingTransformer',
             decoder=dict(
@@ -127,16 +131,16 @@ model = dict(
                             embed_dims=256,
                             num_heads=8,
                             dropout=0.1),
-                        # dict(
-                        #     type='PETRMultiheadAttention',
-                        #     embed_dims=256,
-                        #     num_heads=8,
-                        #     dropout=0.1),
                         dict(
-                            type='PETRMultiheadFlashAttention',
+                            type='PETRMultiheadAttention',
                             embed_dims=256,
                             num_heads=8,
                             dropout=0.1),
+                        # dict(
+                        #     type='PETRMultiheadRegularAttention',
+                        #     embed_dims=256,
+                        #     num_heads=8,
+                        #     dropout=0.1),
                         ],
                     feedforward_channels=2048,
                     ffn_dropout=0.1,
@@ -181,7 +185,7 @@ model = dict(
         nms_thr=0.2))
 
 dataset_type = 'NuScenesTrackDataset'
-data_root = 'data/nuscenes/'
+data_root = '/home/zahra/Documents/Projects/prototype/data/Dataset/nuscenes/'
 
 file_client_args = dict(backend='disk')
 

@@ -12,10 +12,16 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from mmcv.cnn.bricks.registry import ATTENTION
+# Use global MODELS registry instead of local registries
+from mmdet3d.registry import MODELS
+
+# from mmcv.cnn.bricks.registry import ATTENTION
+# from mmengine.registry import Registry
+# ATTENTION = Registry('attention')
+
 from mmcv.cnn.bricks.transformer import MultiheadAttention
 
-@ATTENTION.register_module()
+@MODELS.register_module()
 class MaskedDetectionAndTrackSelfAttention(MultiheadAttention):
     """
     Allows self attention inside track queries and detection queries independently

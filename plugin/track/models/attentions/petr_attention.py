@@ -10,19 +10,43 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from mmcv.cnn.bricks.drop import build_dropout
-from mmcv.runner.base_module import BaseModule, ModuleList
-from mmcv.cnn.bricks.registry import (ATTENTION,TRANSFORMER_LAYER,
-                                      TRANSFORMER_LAYER_SEQUENCE)
-from mmcv.utils import deprecated_api_warning
+# from mmcv.runner.base_module import BaseModule, ModuleList
+try:
+    from mmengine.model import BaseModule
+except Exception:
+    from mmcv.runner.base_module import BaseModule
 
-from plugin.track.models.attentions.flash_attention import FlashMHA
+class ModuleList(BaseModule, nn.ModuleList):
+    """ModuleList in openmmlab.
+
+    Args:
+        modules (iterable, optional): an iterable of modules to add.
+        init_cfg (dict, optional): Initialization config dict.
+    """
+
+    def __init__(self, modules=None, init_cfg=None):
+        BaseModule.__init__(self, init_cfg)
+        nn.ModuleList.__init__(self, modules)
+
+# Use global MODELS registry instead of local registries
+from mmdet3d.registry import MODELS
+
+# from mmcv.cnn.bricks.registry import (ATTENTION,TRANSFORMER_LAYER,
+#                                       TRANSFORMER_LAYER_SEQUENCE)
 
 
-@ATTENTION.register_module()
+# from mmcv.utils import deprecated_api_warning
+from plugin.track.util.mmcv_util_misc import deprecated_api_warning
+
+# Disable flash attention for better compatibility
+# from plugin.track.models.attentions.flash_attention import FlashMHA
+
+
+@MODELS.register_module()
 class PETRMultiheadAttention(BaseModule):
     """A wrapper for ``torch.nn.MultiheadAttention``.
     This module implements MultiheadAttention with identity connection,
-    and positional encoding  is also passed as input.
+    and positional encoding is also passed as input.
     Args:
         embed_dims (int): The embedding dimension.
         num_heads (int): Parallel attention heads.
@@ -160,11 +184,12 @@ class PETRMultiheadAttention(BaseModule):
 
         return identity + self.dropout_layer(self.proj_drop(out))
 
-@ATTENTION.register_module()
-class PETRMultiheadFlashAttention(BaseModule):
-    """A wrapper for ``torch.nn.MultiheadAttention``.
+
+@MODELS.register_module()
+class PETRMultiheadRegularAttention(BaseModule):
+    """A wrapper for ``torch.nn.MultiheadAttention`` (regular version, not flash).
     This module implements MultiheadAttention with identity connection,
-    and positional encoding  is also passed as input.
+    and positional encoding is also passed as input.
     Args:
         embed_dims (int): The embedding dimension.
         num_heads (int): Parallel attention heads.
@@ -188,9 +213,9 @@ class PETRMultiheadFlashAttention(BaseModule):
                  proj_drop=0.,
                  dropout_layer=dict(type='Dropout', drop_prob=0.),
                  init_cfg=None,
-                 batch_first=True,
+                 batch_first=False,
                  **kwargs):
-        super(PETRMultiheadFlashAttention, self).__init__(init_cfg)
+        super(PETRMultiheadRegularAttention, self).__init__(init_cfg)
         if 'dropout' in kwargs:
             warnings.warn(
                 'The arguments `dropout` in MultiheadAttention '
@@ -202,9 +227,9 @@ class PETRMultiheadFlashAttention(BaseModule):
 
         self.embed_dims = embed_dims
         self.num_heads = num_heads
-        self.batch_first = True
+        self.batch_first = batch_first
 
-        self.attn = FlashMHA(embed_dims, num_heads, attn_drop, dtype=torch.float16, device='cuda',
+        self.attn = nn.MultiheadAttention(embed_dims, num_heads, attn_drop,
                                           **kwargs)
 
         self.proj_drop = nn.Dropout(proj_drop)
@@ -289,12 +314,13 @@ class PETRMultiheadFlashAttention(BaseModule):
             query = query.transpose(0, 1)
             key = key.transpose(0, 1)
             value = value.transpose(0, 1)
-        
+
         out = self.attn(
-            q=query,
-            k=key,
-            v=value,
-            key_padding_mask=None)[0]
+            query=query,
+            key=key,
+            value=value,
+            attn_mask=attn_mask,
+            key_padding_mask=key_padding_mask)[0]
 
         if self.batch_first:
             out = out.transpose(0, 1)

@@ -9,16 +9,83 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from mmcv.cnn import Conv2d, Linear, bias_init_with_prob
+from mmcv.cnn import Conv2d, Linear
+from plugin.track.util.mmcv_util_misc import bias_init_with_prob
 from mmcv.cnn.bricks.transformer import build_positional_encoding
-from mmcv.runner import force_fp32
-from mmdet.models.utils import build_transformer
-from mmdet.models import HEADS
+# from mmcv.runner import force_fp32
+from plugin.track.util.fp16_utils import force_fp32
+
+# from mmdet.models.utils import build_transformer
+# from mmdet.models import HEADS
+
+
+# from mmcv.runner import force_fp32, auto_fp16
+from plugin.track.util.fp16_utils import auto_fp16, force_fp32
+from mmcv.cnn import Linear, build_activation_layer
+from mmcv.cnn.bricks.transformer import build_positional_encoding
+
+# from mmdet.models.utils import build_transformer
+# try:
+#     # MMDet 2.20+ kept it here:
+#     from mmdet.models.utils.transformer import build_transformer as _build_tf
+#     def build_transformer(cfg):  # noqa: D401
+#         """Build transformer (MMDet 2.x)."""
+#         return _build_tf(cfg)
+# except Exception:
+#     try:
+#         # Some 2.x releases exposed it here:
+#         from mmdet.models.utils import build_transformer as _build_tf
+#         def build_transformer(cfg):
+#             return _build_tf(cfg)
+#     except Exception:
+#         # MMDet 3.x: use the unified MODELS registry
+#         try:
+#             from mmdet.registry import MODELS as MODELS2D
+#         except Exception:
+#             # Very defensive fallback (shouldn't be needed in practice)
+#             from mmengine.registry import Registry
+#             MODELS = Registry('models')
+
+#         def build_transformer(cfg):
+#             """Build transformer via MMDet 3.x registry."""
+#             return MODELS.build(cfg)
+
+from mmdet3d.registry import MODELS as MODELS3D  
+  
+def build_transformer(cfg):
+    """Build a transformer without clobbering the 3D registry.
+    Tries MMDet 2.x helpers first, then falls back to MMDet 3.x registry.
+    """
+    # --- MMDet 2.x preferred locations ---
+    try:
+        from mmdet.models.utils.transformer import build_transformer as _build_tf
+        return _build_tf(cfg)
+    except Exception:
+        pass
+
+    try:
+        from mmdet.models.utils import build_transformer as _build_tf
+        return _build_tf(cfg)
+    except Exception:
+        pass
+
+    # --- MMDet 3.x: use the 2D MODELS registry explicitly ---
+    try:
+        from mmdet.registry import MODELS as MODELS2D
+        return MODELS2D.build(cfg)
+    except Exception as e:
+        raise ImportError(
+            'Could not locate MMDet build_transformer (2.x) nor mmdet.registry.MODELS (3.x). '
+            'Please ensure a compatible MMDet is installed.'
+        ) from e
+
 from mmdet.models.dense_heads.anchor_free_head import AnchorFreeHead
-from mmdet.models.utils.transformer import inverse_sigmoid
+# from mmdet.models.utils.transformer import inverse_sigmoid
+from plugin.track.util.mmdet_util import inverse_sigmoid
 import numpy as np
 import math
-from mmdet.models.utils import NormedLinear
+# from mmdet.models.utils import NormedLinear
+from plugin.track.util.mmdet_util import NormedLinear
 
 def pos2posemb3d(pos, num_pos_feats=128, temperature=10000):
     scale = 2 * math.pi
@@ -34,7 +101,8 @@ def pos2posemb3d(pos, num_pos_feats=128, temperature=10000):
     posemb = torch.cat((pos_y, pos_x, pos_z), dim=-1)
     return posemb
 
-@HEADS.register_module()
+# @HEADS.register_module()
+@MODELS3D.register_module(name='PETRAssoTrackingHead')
 class PETRAssoTrackingHead(AnchorFreeHead):
     """Implements the DETR transformer head.
     See `paper: End-to-End Object Detection with Transformers
@@ -68,6 +136,9 @@ class PETRAssoTrackingHead(AnchorFreeHead):
     def __init__(self,
                  num_classes,
                  in_channels,
+                 loss_cls=dict(type='mmdet.FocalLoss', use_sigmoid=True, gamma=2.0, alpha=0.25, loss_weight=2.0),
+                 loss_bbox=dict(type='mmdet.L1Loss', loss_weight=0.25),
+                 bbox_coder=dict(type='mmdet.DistancePointBBoxCoder'),  # 
                  num_reg_fcs=2,
                  transformer=None,
                  positional_encoding=dict(
@@ -126,7 +197,12 @@ class PETRAssoTrackingHead(AnchorFreeHead):
                                        dict(type='ReLU', inplace=True))
         self.num_pred = 6
         self.normedlinear = normedlinear
-        super(PETRAssoTrackingHead, self).__init__(num_classes, in_channels, init_cfg = init_cfg)
+        super(PETRAssoTrackingHead, self).__init__(num_classes, 
+                                                   in_channels, 
+                                                   loss_cls=loss_cls,
+                                                    loss_bbox=loss_bbox,
+                                                    bbox_coder=bbox_coder,
+                                                    init_cfg = init_cfg)
 
         # self.loss_cls = build_loss(loss_cls)
         # self.loss_bbox = build_loss(loss_bbox)
@@ -244,34 +320,131 @@ class PETRAssoTrackingHead(AnchorFreeHead):
 
     def position_embeding(self, img_feats, img_metas, masks=None):
         eps = 1e-5
-        pad_h, pad_w, _ = img_metas[0]['pad_shape'][0]
         B, N, C, H, W = img_feats[self.position_level].shape
-        coords_h = torch.arange(H, device=img_feats[0].device).float() * pad_h / H
-        coords_w = torch.arange(W, device=img_feats[0].device).float() * pad_w / W
+        device = img_feats[self.position_level].device
+        # Robustly get padded image size
+        pad_h, pad_w = H, W
+        try:
+            meta0 = img_metas[0] if isinstance(img_metas, list) and len(img_metas) > 0 else (
+                img_metas if isinstance(img_metas, dict) else None)
+            if meta0 is not None:
+                pad_shape = meta0.get('pad_shape', None)
+                # pad_shape may be [[(H,W,C) x N]] or [(H,W)]
+                if isinstance(pad_shape, list) and len(pad_shape) > 0:
+                    first = pad_shape[0]
+                    if isinstance(first, (list, tuple)) and len(first) > 0 and isinstance(first[0], (list, tuple, torch.Tensor)):
+                        hwc = first[0]
+                    else:
+                        hwc = first
+                    # hwc could be [H,W,C] or (H,W)
+                    if isinstance(hwc, torch.Tensor):
+                        # when given as [H,W,C] as Tensor scalars
+                        if hwc.numel() >= 2:
+                            pad_h, pad_w = hwc.flatten()[0], hwc.flatten()[1]
+                    elif isinstance(hwc, (list, tuple)) and len(hwc) >= 2:
+                        pad_h, pad_w = hwc[0], hwc[1]
+        except Exception:
+            pad_h, pad_w = H, W
+        # Ensure scalars are Python numbers
+        H_i = int(H) if not isinstance(H, int) else H
+        W_i = int(W) if not isinstance(W, int) else W
+        try:
+            pad_h_i = int(pad_h)
+        except Exception:
+            pad_h_i = H_i
+        try:
+            pad_w_i = int(pad_w)
+        except Exception:
+            pad_w_i = W_i
+
+        coords_h = torch.arange(H_i, device=device, dtype=torch.float32) * float(pad_h_i) / float(H_i)
+        coords_w = torch.arange(W_i, device=device, dtype=torch.float32) * float(pad_w_i) / float(W_i)
 
         if self.LID:
-            index  = torch.arange(start=0, end=self.depth_num, step=1, device=img_feats[0].device).float()
+            index  = torch.arange(start=0, end=self.depth_num, step=1, device=device).float()
             index_1 = index + 1
             bin_size = (self.position_range[3] - self.depth_start) / (self.depth_num * (1 + self.depth_num))
             coords_d = self.depth_start + bin_size * index * index_1
         else:
-            index  = torch.arange(start=0, end=self.depth_num, step=1, device=img_feats[0].device).float()
+            index  = torch.arange(start=0, end=self.depth_num, step=1, device=device).float()
             bin_size = (self.position_range[3] - self.depth_start) / self.depth_num
             coords_d = self.depth_start + bin_size * index
 
         D = coords_d.shape[0]
-        coords = torch.stack(torch.meshgrid([coords_w, coords_h, coords_d])).permute(1, 2, 3, 0) # W, H, D, 3
+        # Explicit indexing to avoid warnings and ensure W,H,D ordering
+        gw, gh, gd = torch.meshgrid(coords_w, coords_h, coords_d, indexing='ij')
+        coords = torch.stack([gw, gh, gd]).permute(1, 2, 3, 0) # W, H, D, 3
         coords = torch.cat((coords, torch.ones_like(coords[..., :1])), -1)
         coords[..., :2] = coords[..., :2] * torch.maximum(coords[..., 2:3], torch.ones_like(coords[..., 2:3])*eps)
 
+        # Normalize img_metas to a list of dicts with batch dimension
+        if isinstance(img_metas, dict):
+            img_metas_iter = [img_metas]
+        else:
+            img_metas_iter = img_metas
+
+        def _to_tensor_matrix(m):
+            if torch.is_tensor(m):
+                t = m
+            elif isinstance(m, np.ndarray):
+                t = torch.from_numpy(m)
+            elif isinstance(m, (list, tuple)):
+                row_tensors = []
+                for row in m:
+                    if torch.is_tensor(row):
+                        row_t = row
+                    elif isinstance(row, np.ndarray):
+                        row_t = torch.from_numpy(row)
+                    else:
+                        row_t = torch.tensor(row, dtype=torch.float32)
+                    row_tensors.append(row_t.to(dtype=torch.float32))
+                t = torch.stack(row_tensors, dim=0)
+            else:
+                t = torch.tensor(m, dtype=torch.float32)
+            return t.to(device=device, dtype=torch.float32)
+
+        def _normalize_lidar2img_list(l2i_obj, expect_n):
+            # Returns list of length expect_n with 4x4 matrices
+            # Cases: list of len N, list with single element wrapping N, tensor of shape (N,4,4)
+            if torch.is_tensor(l2i_obj):
+                t = l2i_obj
+                if t.ndim == 3 and t.size(0) == expect_n:
+                    return [t[j] for j in range(expect_n)]
+                if t.ndim == 2 and t.shape[-2:] == (4, 4):
+                    return [t]
+                if t.ndim == 3 and t.size(0) == 1 and expect_n > 1:
+                    # ambiguous; repeat as fallback
+                    return [t[0] for _ in range(expect_n)]
+            if isinstance(l2i_obj, (list, tuple)):
+                if len(l2i_obj) == expect_n and not isinstance(l2i_obj[0], (list, tuple)):
+                    return list(l2i_obj)
+                if len(l2i_obj) == 1:
+                    inner = l2i_obj[0]
+                    if torch.is_tensor(inner) and inner.ndim == 3 and inner.size(0) == expect_n:
+                        return [inner[j] for j in range(expect_n)]
+                    if isinstance(inner, (list, tuple)) and len(inner) == expect_n:
+                        return list(inner)
+            # Fallback: wrap as single
+            return [l2i_obj]
+
         img2lidars = []
-        for img_meta in img_metas:
-            img2lidar = []
-            for i in range(len(img_meta['lidar2img'])):
-                img2lidar.append(np.linalg.inv(img_meta['lidar2img'][i]))
-            img2lidars.append(np.asarray(img2lidar))
-        img2lidars = np.asarray(img2lidars)
-        img2lidars = coords.new_tensor(img2lidars) # (B, N, 4, 4)
+        for img_meta in img_metas_iter:
+            lidar2img_obj = img_meta['lidar2img']
+            l2i_list = _normalize_lidar2img_list(lidar2img_obj, N)
+            if len(l2i_list) != N:
+                # DEBUG: warn once
+                if not hasattr(self, '_warned_l2i_len'):
+                    print(f'DBG L2I: normalized length {len(l2i_list)} but expected {N}')
+                    self._warned_l2i_len = True
+            cam_inverses = []
+            for i_cam in range(min(len(l2i_list), N)):
+                mat_t = _to_tensor_matrix(l2i_list[i_cam])
+                cam_inverses.append(torch.inverse(mat_t))
+            # If we got fewer than N, repeat last
+            while len(cam_inverses) < N:
+                cam_inverses.append(cam_inverses[-1])
+            img2lidars.append(torch.stack(cam_inverses, dim=0))
+        img2lidars = torch.stack(img2lidars, dim=0)  # (B, N, 4, 4)
 
         coords = coords.view(1, 1, W, H, D, 4, 1).repeat(B, N, 1, 1, 1, 1, 1)
         img2lidars = img2lidars.view(B, N, 1, 1, 1, 4, 4).repeat(1, 1, W, H, D, 1, 1)
@@ -318,6 +491,18 @@ class PETRAssoTrackingHead(AnchorFreeHead):
               self)._load_from_state_dict(state_dict, prefix, local_metadata,
                                           strict, missing_keys,
                                           unexpected_keys, error_msgs)
+    def loss_by_feat(self, *args, **kwargs):
+        """Not used by ADA-Track (training handled at tracker/criterion level)."""
+        # Return an empty dict to satisfy the interface.
+        return {}
+
+    def predict_by_feat(self, *args, **kwargs):
+        """Not used by ADA-Track (inference handled by tracker calling head.forward)."""
+        # Raise to catch accidental calls via generic MMDet evaluators.
+        raise RuntimeError(
+            'PETRAssoTrackingHead.predict_by_feat is not used in ADA-Track. '
+            'Inference calls head(...) directly from the tracker.'
+        )
     
     def forward(self, mlvl_feats, radar_feats,
                 query_embeds, ref_points, ref_size, img_metas, track_mask, track_logits, **kwargs):
@@ -337,12 +522,36 @@ class PETRAssoTrackingHead(AnchorFreeHead):
         
         x = mlvl_feats[0]
         batch_size, num_cams = x.size(0), x.size(1)
-        input_img_h, input_img_w, _ = img_metas[0]['pad_shape'][0]
+        
+        # Safe access to img_metas structure
+        try:
+            if isinstance(img_metas, list) and len(img_metas) > 0:
+                if isinstance(img_metas[0], dict) and 'pad_shape' in img_metas[0]:
+                    input_img_h, input_img_w, _ = img_metas[0]['pad_shape'][0]
+                else:
+                    # Fallback: use default values or extract from tensor shape
+                    input_img_h, input_img_w = x.shape[-2], x.shape[-1]
+            else:
+                # Fallback: use default values or extract from tensor shape
+                input_img_h, input_img_w = x.shape[-2], x.shape[-1]
+        except (KeyError, IndexError, TypeError):
+            # Fallback: use default values or extract from tensor shape
+            input_img_h, input_img_w = x.shape[-2], x.shape[-1]
+        
         masks = x.new_ones(
             (batch_size, num_cams, input_img_h, input_img_w))
         for img_id in range(batch_size):
             for cam_id in range(num_cams):
-                img_h, img_w, _ = img_metas[img_id]['img_shape'][cam_id]
+                try:
+                    if isinstance(img_metas, list) and len(img_metas) > img_id:
+                        if isinstance(img_metas[img_id], dict) and 'img_shape' in img_metas[img_id]:
+                            img_h, img_w, _ = img_metas[img_id]['img_shape'][cam_id]
+                        else:
+                            img_h, img_w = input_img_h, input_img_w
+                    else:
+                        img_h, img_w = input_img_h, input_img_w
+                except (KeyError, IndexError, TypeError):
+                    img_h, img_w = input_img_h, input_img_w
                 masks[img_id, cam_id, :img_h, :img_w] = 0
         x = self.input_proj(x.flatten(0,1))
         x = x.view(batch_size, num_cams, *x.shape[-3:])
@@ -351,6 +560,19 @@ class PETRAssoTrackingHead(AnchorFreeHead):
             masks, size=x.shape[-2:]).to(torch.bool)
 
         if self.with_position:
+            # DEBUG: print meta once
+            if not hasattr(self, '_printed_meta'):
+                try:
+                    meta0 = img_metas[0] if isinstance(img_metas, list) else img_metas
+                    pad_shape_dbg = meta0.get('pad_shape', None)
+                    img_shape_dbg = meta0.get('img_shape', None)
+                    lidar2img_dbg = meta0.get('lidar2img', None)
+                    print('DBG META: pad_shape[0]=', pad_shape_dbg)
+                    print('DBG META: img_shape[0]=', img_shape_dbg)
+                    print('DBG META: lidar2img len=', (len(lidar2img_dbg) if lidar2img_dbg is not None else None))
+                except Exception as e:
+                    print('DBG META error:', e)
+                self._printed_meta = True
             coords_position_embeding, _ = self.position_embeding(mlvl_feats, img_metas, masks)
             pos_embed = coords_position_embeding
             if self.with_multiview:

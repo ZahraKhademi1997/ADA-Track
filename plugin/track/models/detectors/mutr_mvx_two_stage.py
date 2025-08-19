@@ -8,21 +8,42 @@
 
 import mmcv
 import torch
-from mmcv.parallel import DataContainer as DC
-from mmcv.runner import force_fp32
+# from mmcv.parallel import DataContainer as DC
+from plugin.track.util.data_container import DataContainer as DC
+
+# from mmcv.runner import force_fp32
+from plugin.track.util.fp16_utils import force_fp32
+
 from os import path as osp
 from torch import nn as nn
 from torch.nn import functional as F
 
-from mmdet3d.core import (Box3DMode, Coord3DMode, bbox3d2result,
-                          merge_aug_bboxes_3d, show_result)
-from mmdet3d.ops import Voxelization
-from mmdet.core import multi_apply
-from mmdet.models import DETECTORS
-from mmdet3d.models import builder
+# from mmdet3d.core import (Box3DMode, Coord3DMode, bbox3d2result,
+#                           merge_aug_bboxes_3d, show_result)
+from plugin.track.util.bbox_3d.box_3d_mode import Box3DMode
+from plugin.track.util.bbox_3d.coord_3d_mode import Coord3DMode
+from plugin.track.util.bbox_3d.aux_bbox3d import bbox3d2result, merge_aug_bboxes_3d
+from plugin.track.util.core.visualizer import show_result
+
+
+# from mmdet3d.ops import Voxelization
+from mmcv.ops import Voxelization
+
+# from mmdet.core import multi_apply
+from plugin.track.util.mmcv_util_misc import multi_apply
+
+
+# from mmdet.models import DETECTORS
+from mmdet.registry import MODELS
+DETECTORS = MODELS
+
+
 from mmdet3d.models.detectors.base import Base3DDetector
 
 from mmdet3d.models.detectors.mvx_two_stage import MVXTwoStageDetector
+# from mmdet3d.models import builder
+from plugin.track.util.mmdet3d_buiilder import build_voxel_encoder, build_middle_encoder, build_fusion_layer, build_backbone, build_neck, build_head
+
 
 @DETECTORS.register_module()
 class MUTRMVXTwoStageDetector(Base3DDetector):
@@ -48,33 +69,48 @@ class MUTRMVXTwoStageDetector(Base3DDetector):
         if pts_voxel_layer:
             self.pts_voxel_layer = Voxelization(**pts_voxel_layer)
         if pts_voxel_encoder:
-            self.pts_voxel_encoder = builder.build_voxel_encoder(
+            # self.pts_voxel_encoder = builder.build_voxel_encoder(
+            self.pts_voxel_encoder = build_voxel_encoder(
                 pts_voxel_encoder)
         if pts_middle_encoder:
-            self.pts_middle_encoder = builder.build_middle_encoder(
+            # self.pts_middle_encoder = builder.build_middle_encoder(
+            self.pts_middle_encoder = build_middle_encoder(
                 pts_middle_encoder)
         if pts_backbone:
-            self.pts_backbone = builder.build_backbone(pts_backbone)
+            # self.pts_backbone = builder.build_backbone(pts_backbone)
+            self.pts_backbone = build_backbone(pts_backbone)
         if pts_fusion_layer:
-            self.pts_fusion_layer = builder.build_fusion_layer(
+            # self.pts_fusion_layer = builder.build_fusion_layer(
+            self.pts_fusion_layer = build_fusion_layer(
                 pts_fusion_layer)
         if pts_neck is not None:
-            self.pts_neck = builder.build_neck(pts_neck)
+            # self.pts_neck = builder.build_neck(pts_neck)
+            self.pts_neck = build_neck(pts_neck)
         if pts_bbox_head:
             pts_train_cfg = train_cfg if train_cfg else None
             pts_bbox_head.update(train_cfg=pts_train_cfg)
             pts_test_cfg = test_cfg if test_cfg else None
             pts_bbox_head.update(test_cfg=pts_test_cfg)
-            self.pts_bbox_head = builder.build_head(pts_bbox_head)
+            # self.pts_bbox_head = builder.build_head(pts_bbox_head)
+            self.pts_bbox_head = build_head(pts_bbox_head)
 
+        # if img_backbone:
+        #     self.img_backbone = builder.build_backbone(img_backbone)
+        # if img_neck is not None:
+        #     self.img_neck = builder.build_neck(img_neck)
+        # if img_rpn_head is not None:
+        #     self.img_rpn_head = builder.build_head(img_rpn_head)
+        # if img_roi_head is not None:
+        #     self.img_roi_head = builder.build_head(img_roi_head)
         if img_backbone:
-            self.img_backbone = builder.build_backbone(img_backbone)
+            self.img_backbone = build_backbone(img_backbone)
         if img_neck is not None:
-            self.img_neck = builder.build_neck(img_neck)
+            self.img_neck = build_neck(img_neck)
         if img_rpn_head is not None:
-            self.img_rpn_head = builder.build_head(img_rpn_head)
+            self.img_rpn_head = build_head(img_rpn_head)
         if img_roi_head is not None:
-            self.img_roi_head = builder.build_head(img_roi_head)
+            self.img_roi_head = build_head(img_roi_head)
+
 
         self.train_cfg = train_cfg
         self.test_cfg = test_cfg

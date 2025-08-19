@@ -13,9 +13,31 @@ from abc import ABC, abstractmethod
 import math
 import copy
 from typing import Optional, Tuple, Union
+import torch.nn as nn
 
-from mmcv.runner.base_module import BaseModule, ModuleList
-from mmcv.utils import Registry
+# from mmcv.runner.base_module import BaseModule, ModuleList
+try:
+    from mmengine.model import BaseModule
+except Exception:
+    from mmcv.runner.base_module import BaseModule
+
+class ModuleList(BaseModule, nn.ModuleList):
+    """ModuleList in openmmlab.
+
+    Args:
+        modules (iterable, optional): an iterable of modules to add.
+        init_cfg (dict, optional): Initialization config dict.
+    """
+
+    def __init__(self, modules=None, init_cfg=None):
+        BaseModule.__init__(self, init_cfg)
+        nn.ModuleList.__init__(self, modules)
+
+
+# from mmcv.utils import Registry
+from mmengine.registry import Registry
+
+
 from mmcv.cnn.bricks.transformer import build_feedforward_network
 
 import torch.nn as nn
@@ -30,7 +52,10 @@ from torch_geometric.nn.conv import MessagePassing
 from torch_geometric.typing import Adj, OptTensor, PairTensor
 from torch_geometric.utils import softmax
 
-ASSO_NET = Registry('association_network')
+# Use global MODELS registry instead of local registry
+from mmdet3d.registry import MODELS
+
+# ASSO_NET = Registry('association_network')
 
 class BipartiteData(Data):
     def __init__(self, size_s=None, size_t=None,
@@ -371,7 +396,7 @@ class EdgeAugmentTransformerConv(MessagePassing):
             edge_gate = self.lin_edge_gate(edge_attr).view(-1, H, C)
             edge_gate = torch.sigmoid(edge_gate)
 
-        # propagate_type: (query: Tensor, key:Tensor, value: Tensor, edge_attr: OptTensor) # noqa
+        # propagate_type: (query: Tensor, key:Tensor, value: Tensor, edge_attn: OptTensor, edge_gate: OptTensor) # noqa
         out = self.propagate(edge_index, query=query, key=key, value=value,
                              edge_attn=edge_attn, edge_gate=edge_gate, size=None)
 
@@ -423,6 +448,7 @@ class EdgeAugmentTransformerConv(MessagePassing):
         self._edge_feat = alpha
 
         alpha = softmax(alpha, index, ptr, size_i)
+        
         self._alpha = alpha
         alpha = F.dropout(alpha, p=self.dropout, training=self.training)
 
@@ -548,7 +574,7 @@ class EdgeAugmentedDecoderLayer(BaseModule):
         return self.dropout_e2(e)
     
 
-@ASSO_NET.register_module()
+@MODELS.register_module()
 class EdgeAugmentedTransformerAssociationLayer(BaseModule, ABC):
 
     def __init__(self, 

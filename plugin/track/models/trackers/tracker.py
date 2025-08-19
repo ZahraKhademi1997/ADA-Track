@@ -7,17 +7,29 @@
 # ------------------------------------------------------------------------
 
 import torch
+from typing import List, Optional, Dict, Any
 import torch.nn as nn
 from scipy.optimize import linear_sum_assignment
 import numpy as np
 from copy import deepcopy
 from contextlib import nullcontext
 
-from mmdet.models import DETECTORS
-from mmdet3d.core.bbox.coders import build_bbox_coder
-from mmdet.models import build_loss
-from mmdet.models.utils.transformer import inverse_sigmoid
-from mmcv.runner import force_fp32, auto_fp16
+# from mmdet.models import DETECTORS
+# from mmdet.registry import MODELS
+# DETECTORS = MODELS
+from mmdet3d.registry import MODELS
+
+# from mmdet3d.core.bbox.coders import build_bbox_coder
+from plugin.track.util.mmdet_builder import build_bbox_coder
+
+# from mmdet.models import build_loss
+from plugin.track.util.mmdet_builder import build_loss
+
+# from mmdet.models.utils.transformer import inverse_sigmoid
+from plugin.track.util.mmdet_util import inverse_sigmoid
+
+# from mmcv.runner import force_fp32, auto_fp16
+from plugin.track.util.fp16_utils import force_fp32, auto_fp16
 
 from plugin.track.core.bbox.util import normalize_bbox, denormalize_bbox
 from plugin.track.models import MUTRMVXTwoStageDetector
@@ -29,7 +41,7 @@ from ..dense_heads.petr_head import PETRAssoTrackingHead, pos2posemb3d
 from .runtime_tracker_base import RuntimeTrackerBase
 
 
-@DETECTORS.register_module()
+@MODELS.register_module()
 class AlternatingDetAssoCamTracker(MUTRMVXTwoStageDetector):
     """Tracker which support image w, w/o radar."""
 
@@ -214,8 +226,11 @@ class AlternatingDetAssoCamTracker(MUTRMVXTwoStageDetector):
         Outs:
             ref_pts (Tensor): (num_query, 3).  in inevrse sigmoid space
         '''
-        # print(l2g_r1.type(), l2g_t1.type(), ref_pts.type())
-        time_delta = time_delta.type(torch.float)
+        # Ensure time_delta is a torch scalar tensor on the right device
+        if not torch.is_tensor(time_delta):
+            time_delta = torch.tensor(time_delta, dtype=torch.float32, device=ref_pts.device)
+        else:
+            time_delta = time_delta.to(dtype=torch.float32, device=ref_pts.device)
         num_query = ref_pts.size(0)
         velo_pad_ = velocity.new_zeros((num_query, 1))
         velo_pad = torch.cat((velocity, velo_pad_), dim=-1)
@@ -237,9 +252,28 @@ class AlternatingDetAssoCamTracker(MUTRMVXTwoStageDetector):
 
         reference_points = reference_points + velo_pad * time_delta
 
+        # Ensure transforms are tensors on the same device/dtype
+        def _to_tensor_on_device(x, device):
+            if not torch.is_tensor(x):
+                x = torch.as_tensor(x, dtype=torch.float32, device=device)
+            else:
+                x = x.to(dtype=torch.float32, device=device)
+            return x
+
+        l2g_r1 = _to_tensor_on_device(l2g_r1, reference_points.device)
+        l2g_t1 = _to_tensor_on_device(l2g_t1, reference_points.device)
+        l2g_r2 = _to_tensor_on_device(l2g_r2, reference_points.device)
+        l2g_t2 = _to_tensor_on_device(l2g_t2, reference_points.device)
+        # Normalize translation shapes to (1, 3) for broadcasting
+        if l2g_t1.ndim == 1:
+            l2g_t1 = l2g_t1.view(1, -1)
+        if l2g_t2.ndim == 1:
+            l2g_t2 = l2g_t2.view(1, -1)
+
         ref_pts = reference_points @ l2g_r1 + l2g_t1 - l2g_t2
 
-        g2l_r = torch.linalg.inv(l2g_r2).type(torch.float)
+        # g2l_r = torch.linalg.inv(l2g_r2).type(torch.float)
+        g2l_r = l2g_r2.transpose(-1, -2).contiguous().type(torch.float) # Twik
 
         ref_pts = ref_pts @ g2l_r
 
@@ -301,9 +335,23 @@ class AlternatingDetAssoCamTracker(MUTRMVXTwoStageDetector):
             input_shape = img.shape[-2:]
             # update real input shape of each single img
             for img_meta in img_metas:
-                in_shape = [input_shape for _ in range(
-                    len(img_meta['img_shape']))]
-                img_meta.update(input_shape=in_shape)
+                # Handle different possible structures of img_meta
+                if isinstance(img_meta, dict):
+                    in_shape = [input_shape for _ in range(
+                        len(img_meta['img_shape']))]
+                    img_meta.update(input_shape=in_shape)
+                elif isinstance(img_meta, str):
+                    # If img_meta is a string, skip this update
+                    continue
+                else:
+                    # For other types, try to access as dict but with error handling
+                    try:
+                        in_shape = [input_shape for _ in range(
+                            len(img_meta['img_shape']))]
+                        img_meta.update(input_shape=in_shape)
+                    except:
+                        # If that fails, skip this update
+                        continue
 
             if img.dim() == 5 and img.size(0) == 1:
                 img.squeeze_()
@@ -680,8 +728,23 @@ class AlternatingDetAssoCamTracker(MUTRMVXTwoStageDetector):
 
             img_metas_single = deepcopy(img_metas)
             # [0] bs=1
-            for k in list(img_metas_single[0].keys()):
-                img_metas_single[0][k] = img_metas_single[0][k][i]
+            # Slice per-frame metadata for frame i
+            if isinstance(img_metas_single, list):
+                for k in list(img_metas_single[0].keys()):
+                    try:
+                        img_metas_single[0][k] = img_metas_single[0][k][i]
+                    except Exception:
+                        # keep as-is if not indexable by frame
+                        img_metas_single[0][k] = img_metas_single[0][k]
+            elif isinstance(img_metas_single, dict):
+                meta_i = {}
+                for k, v in img_metas_single.items():
+                    if isinstance(v, (list, tuple)) and len(v) > i:
+                        meta_i[k] = v[i]
+                    else:
+                        meta_i[k] = v
+                # Always pass as a list of one dict to match head expectations
+                img_metas_single = [meta_i]
 
             l2g_r2 = l2g_r_mat[i+1]
             l2g_t2 = l2g_t[i+1]
@@ -822,18 +885,40 @@ class AlternatingDetAssoCamTracker(MUTRMVXTwoStageDetector):
             dict: Losses of different branches.
         """
         # [3, 3]
+        # Unwrap DataContainer if needed
+        if hasattr(l2g_r_mat, 'data'):
+            l2g_r_mat = l2g_r_mat.data
         l2g_r_mat = l2g_r_mat[0][0]
 
         # change to [1, 3]
+        # Unwrap DataContainer if needed
+        if hasattr(l2g_t, 'data'):
+            l2g_t = l2g_t.data
         l2g_t = l2g_t[0].unsqueeze(dim=1)[0]
 
         bs = img.size(0)
         num_frame = img.size(1)
 
+        # Unwrap DataContainer if needed
+        if hasattr(img, 'data'):
+            img = img.data
+        if hasattr(timestamp, 'data'):
+            timestamp = timestamp.data
         timestamp = timestamp[0]
 
         # assumes bs = 1
-        scene_token = img_metas[0]['scene_token']
+        # Unwrap DataContainer if needed
+        if hasattr(img_metas, 'data'):
+            img_metas = img_metas.data
+        
+        # Handle different possible structures of img_metas
+        if isinstance(img_metas, list):
+            scene_token = img_metas[0]['scene_token']
+        elif isinstance(img_metas, dict):
+            scene_token = img_metas['scene_token']
+        else:
+            # If it's already a single dict, use it directly
+            scene_token = img_metas['scene_token']
 
         # since t==1: scene_token = [scene_token]
         if self.test_track_instances is None or self._test_current_scene_token != scene_token[0]:
@@ -866,12 +951,18 @@ class AlternatingDetAssoCamTracker(MUTRMVXTwoStageDetector):
         # TODO critical / refactor remove loop (always 1 frame?)
         for i in range(num_frame):
             # TODO refactor / hacky: points is None if no lidar is use -> remove dependency to load points here
+            # Unwrap DataContainer if needed
+            if points is not None and hasattr(points, 'data'):
+                points = points.data
             if points:
                 points_single = [p_[i] for p_ in points]
             else:
                 points_single = None
             img_single = torch.stack([img_[i] for img_ in img], dim=0)
             # TODO changed
+            # Unwrap DataContainer if needed
+            if radar is not None and hasattr(radar, 'data'):
+                radar = radar.data
             if radar:
                 radar_single = torch.stack(
                     [radar_[i] for radar_ in radar], dim=0)
@@ -879,8 +970,14 @@ class AlternatingDetAssoCamTracker(MUTRMVXTwoStageDetector):
                 radar_single = None
             img_metas_single = deepcopy(img_metas)
             # [0] bs=1
-            for k in list(img_metas_single[0].keys()):
-                img_metas_single[0][k] = img_metas_single[0][k][i]
+            # Handle different possible structures of img_metas
+            if isinstance(img_metas_single, list):
+                for k in list(img_metas_single[0].keys()):
+                    img_metas_single[0][k] = img_metas_single[0][k][i]
+            elif isinstance(img_metas_single, dict):
+                # If it's already a single dict, we might need to handle it differently
+                # For now, just use it as is
+                pass
 
             frame_res = self._inference_single(points_single, img_single,
                                                radar_single,
@@ -937,7 +1034,21 @@ class AlternatingDetAssoCamTracker(MUTRMVXTwoStageDetector):
         # drop the turn rate here since nusc excpets bbox: xyz, wlh , rot, velx, vely
         bboxes = bboxes[..., 0:9]
 
-        bboxes = img_metas[0]['box_type_3d'][0](bboxes, 9)
+        # Robustly extract the box_type_3d constructor from img_metas
+        def _extract_box_type_3d(meta):
+            if isinstance(meta, list):
+                bt = meta[0].get('box_type_3d', None)
+            else:
+                bt = meta.get('box_type_3d', None)
+            # Unwrap nested containers like [cls], [[cls]], etc.
+            while isinstance(bt, (list, tuple)) and len(bt) > 0:
+                bt = bt[0]
+            return bt
+
+        box_type_3d_ctor = _extract_box_type_3d(img_metas)
+        assert box_type_3d_ctor is not None, 'box_type_3d missing in img_metas'
+        bboxes = box_type_3d_ctor(bboxes, 9)
+
         labels = bboxes_dict['labels']
         scores = bboxes_dict['scores']
 
@@ -951,4 +1062,110 @@ class AlternatingDetAssoCamTracker(MUTRMVXTwoStageDetector):
             track_ids=obj_idxes.cpu(),
         )
 
+        # COMPREHENSIVE DATA FORMAT VISUALIZATION (one-time)
+        if not hasattr(self, '_data_format_shown'):
+            self._data_format_shown = True
+            print("\n" + "="*80)
+            print("🎯 ADA-TRACK DATA FORMAT VISUALIZATION (First Frame)")
+            print("="*80)
+            
+            # 1. Input Data Structure
+            print("\n📥 INPUT DATA STRUCTURE:")
+            print("-" * 40)
+            print(f"• img shape: {img.shape if img is not None else 'None'} (B, num_cams, C, H, W)")
+            print(f"• points shape: {points[0].shape if points and points[0] else 'None'} (N, 4) - LiDAR points")
+            print(f"• radar shape: {radar[0].shape if radar and radar[0] else 'None'} (N, R) - Radar features")
+            print(f"• img_metas keys: {list(img_metas[0].keys()) if isinstance(img_metas, list) else list(img_metas.keys())}")
+            
+            # 2. Metadata Details
+            print("\n📋 METADATA DETAILS:")
+            print("-" * 40)
+            meta0 = img_metas[0] if isinstance(img_metas, list) else img_metas
+            for key, value in meta0.items():
+                if key in ['pad_shape', 'img_shape', 'lidar2img']:
+                    if isinstance(value, (list, tuple)):
+                        print(f"• {key}: list of {len(value)} items")
+                        if len(value) > 0:
+                            print(f"  - {key}[0] type: {type(value[0])}, shape: {getattr(value[0], 'shape', 'N/A')}")
+                    else:
+                        print(f"• {key}: {type(value)}, shape: {getattr(value, 'shape', 'N/A')}")
+                else:
+                    print(f"• {key}: {type(value)}")
+            
+            # 3. Model Output Structure
+            print("\n📤 MODEL OUTPUT STRUCTURE:")
+            print("-" * 40)
+            det = result_dict
+            for key, value in det.items():
+                if torch.is_tensor(value):
+                    print(f"• {key}: {type(value)}, shape: {value.shape}, dtype: {value.dtype}")
+                    if key == 'labels_3d':
+                        unique_labels = value.unique().tolist()
+                        print(f"  - Unique labels: {unique_labels}")
+                    elif key in ['scores_3d', 'track_scores']:
+                        print(f"  - Score range: [{value.min().item():.3f}, {value.max().item():.3f}]")
+                else:
+                    print(f"• {key}: {type(value)}")
+            
+            # 4. Detection Statistics
+            print("\n📊 DETECTION STATISTICS:")
+            print("-" * 40)
+            scores = det['scores_3d']
+            labels = det['labels_3d']
+            boxes = det['boxes_3d']
+            
+            print(f"• Total detections: {len(scores)}")
+            print(f"• High confidence (>0.5): {(scores > 0.5).sum().item()}")
+            print(f"• Medium confidence (>0.2): {(scores > 0.2).sum().item()}")
+            
+            # Per-class breakdown
+            unique_labels = labels.unique()
+            print(f"• Classes detected: {unique_labels.tolist()}")
+            for label in unique_labels:
+                mask = labels == label
+                count = mask.sum().item()
+                avg_score = scores[mask].mean().item()
+                print(f"  - Class {label.item()}: {count} boxes, avg_score: {avg_score:.3f}")
+            
+            # 5. Box Format
+            print("\n📦 BOX FORMAT:")
+            print("-" * 40)
+            if len(boxes) > 0:
+                print(f"• Box tensor shape: {boxes.tensor.shape}")
+                print(f"• Box format: (x, y, z, w, l, h, yaw, vx, vy) - 9D")
+                print(f"• Coordinate system: LiDAR coordinates")
+                print(f"• Sample box: {boxes.tensor[0].tolist()}")
+            
+            # 6. Tracking Information
+            print("\n🔄 TRACKING INFORMATION:")
+            print("-" * 40)
+            track_ids = det['track_ids']
+            track_scores = det['track_scores']
+            print(f"• Track IDs: {track_ids.tolist()}")
+            print(f"• Track scores range: [{track_scores.min().item():.3f}, {track_scores.max().item():.3f}]")
+            print(f"• Unique tracks: {track_ids.unique().tolist()}")
+            
+            print("\n" + "="*80)
+            print("✅ Data format visualization complete!")
+            print("="*80 + "\n")
+
         return [result_dict]
+    
+    def predict(self, batch_inputs=None, batch_data_samples=None, **kwargs):
+        """MMEngine inference API → call our legacy forward(return_loss=False)."""
+        # If the runner passes a dict of tensors (MMEngine style), forward expects kwargs.
+        if isinstance(batch_inputs, dict):
+            return self.forward(return_loss=False, **batch_inputs, **kwargs)
+        # If our own test loop calls model(return_loss=False, img=..., img_metas=...)
+        return self.forward(return_loss=False, **kwargs)
+
+    def loss(self, batch_inputs=None, batch_data_samples=None, **kwargs):
+        """MMEngine training API → call our legacy forward(return_loss=True)."""
+        if isinstance(batch_inputs, dict):
+            return self.forward(return_loss=True, **batch_inputs, **kwargs)
+        return self.forward(return_loss=True, **kwargs)
+
+    def _forward(self, batch_inputs=None, batch_data_samples=None, **kwargs):
+        """Tensor-mode forward; reuse predict to avoid changing logic."""
+        return self.predict(batch_inputs=batch_inputs,
+                            batch_data_samples=batch_data_samples, **kwargs)

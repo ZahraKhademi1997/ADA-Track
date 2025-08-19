@@ -9,11 +9,21 @@
 import numpy as np
 import torch
 
-from mmdet.core.bbox.builder import BBOX_ASSIGNERS
-from mmdet.core.bbox.assigners import AssignResult
-from mmdet.core.bbox.assigners import BaseAssigner
-from mmdet.models.utils.transformer import inverse_sigmoid
-from mmdet.core.bbox.match_costs import build_match_cost
+# from mmdet.core.bbox.builder import BBOX_ASSIGNERS
+from mmdet3d.registry import MODELS
+
+# from mmdet.core.bbox.assigners import AssignResult
+from plugin.track.util.mmdet_assigner import AssignResult
+
+# from mmdet.core.bbox.assigners import BaseAssigner
+from mmdet.models.task_modules.assigners.base_assigner import BaseAssigner
+
+# from mmdet.models.utils.transformer import inverse_sigmoid
+from plugin.track.util.mmdet_util import inverse_sigmoid
+
+# from mmdet.core.bbox.match_costs import build_match_cost
+from plugin.track.util.mmdet_builder import build_match_cost
+
 from plugin.track.core.bbox.util import normalize_bbox, denormalize_bbox, decode_bboxes, encode_bboxes
 
 # TODO critical: fix missing import of mat ch costs
@@ -26,7 +36,7 @@ except ImportError:
     linear_sum_assignment = None
 
 
-@BBOX_ASSIGNERS.register_module()
+@MODELS.register_module()
 class HungarianAssigner3DTrack(BaseAssigner):
     """Computes one-to-one matching between predictions and ground truth.
     This class computes an assignment between the targets and the predictions
@@ -49,8 +59,8 @@ class HungarianAssigner3DTrack(BaseAssigner):
                  cls_cost=dict(type='ClassificationCost', weight=1.),
                  reg_cost=dict(type='BBoxL1Cost', weight=1.0),
                  pc_range=None):
-        self.cls_cost = build_match_cost(cls_cost)
-        self.reg_cost = build_match_cost(reg_cost)
+        self.cls_cost = MODELS.build(cls_cost)
+        self.reg_cost = MODELS.build(reg_cost)
         self.pc_range = pc_range
 
     def assign(self,

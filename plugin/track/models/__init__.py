@@ -1,14 +1,15 @@
 from .attentions import (Detr3DCrossAtten,
-                         FlashAttention, 
-                         FlashMHA,
-                         ASSO_NET,
+                        #  FlashAttention, 
+                        #  FlashMHA,
+                         # ASSO_NET,  # Now using global MODELS registry
                          EdgeAugmentedTransformerAssociationLayer,
                          MaskedDetectionAndTrackSelfAttention,
                          PETRMultiheadAttention,
-                         PETRMultiheadFlashAttention
+                         PETRMultiheadRegularAttention
                          )
 from .backbones import VoVNetCP
-from .dense_heads import DETR3DAssoTrackingHead, PETRAssoTrackingHead
+# from .dense_heads import DETR3DAssoTrackingHead, PETRAssoTrackingHead
+from .dense_heads import *
 from .detectors import MUTRMVXTwoStageDetector
 from .losses import ClipMatcher, ParallelMatcher
 from .necks import CPFPN

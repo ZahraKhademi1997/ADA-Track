@@ -5,12 +5,13 @@
 
 import torch
 from torchvision.ops import sigmoid_focal_loss
-from mmdet.models.builder import LOSSES
+# from mmdet.models.builder import LOSSES
+from mmdet3d.registry import MODELS
 
 from .clip_matcher import ClipMatcher
 from ...core.structures import Instances
 
-@LOSSES.register_module()
+@MODELS.register_module()
 class ParallelMatcher(ClipMatcher):
     def __init__(self,
                  loss_asso=dict(

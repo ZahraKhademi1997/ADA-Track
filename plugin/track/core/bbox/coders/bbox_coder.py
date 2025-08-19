@@ -8,12 +8,17 @@
 
 import torch
 import numpy as np
-from mmdet.core.bbox import BaseBBoxCoder
-from mmdet.core.bbox.builder import BBOX_CODERS
+# from mmdet.core.bbox import BaseBBoxCoder
+from plugin.track.util.baseboxcoder import BaseBBoxCoder
+# from mmdet.core.bbox.builder import BBOX_CODERS
+from mmengine.registry import Registry
+
+# BBOX_CODERS = Registry('bbox_coder')
+from mmdet3d.registry import MODELS
 from plugin.track.core.bbox.util import normalize_bbox, denormalize_bbox
 
 
-@BBOX_CODERS.register_module()
+@MODELS.register_module()
 class DETRTrack3DCoder(BaseBBoxCoder):
     """Bbox coder for DETR3D.
     Args:

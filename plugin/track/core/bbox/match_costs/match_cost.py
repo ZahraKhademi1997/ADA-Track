@@ -10,15 +10,18 @@
 # ------------------------------------------------------------------------
 
 import torch
-from mmdet.core.bbox.match_costs.builder import MATCH_COST
-from mmdet3d.core.bbox.iou_calculators.iou3d_calculator import bbox_overlaps_3d
+# from mmdet.core.bbox.match_costs.builder import MATCH_COST
+from mmdet3d.registry import MODELS
 
+# from mmdet3d.core.bbox.iou_calculators.iou3d_calculator import bbox_overlaps_3d
+# from plugin.track.util.bbox_3d.iou3d_calculator import bbox_overlaps_3d
+# from mmdet3d.structures.ops.iou3d_calculator import bbox_overlaps_3d
 
 # from mmdet3d.ops.iou_loss import giou_3d
 
 
 
-@MATCH_COST.register_module()
+@MODELS.register_module()
 class BBox3DL1Cost(object):
     """BBox3DL1Cost.
      Args:
@@ -53,7 +56,7 @@ class BBox3DL1Cost(object):
         return bbox_cost * self.weight
 
 
-@MATCH_COST.register_module()
+@MODELS.register_module()
 class GIoU3DCost(object):
     """GIoU3DCost.
      Args:
@@ -92,7 +95,7 @@ class GIoU3DCost(object):
         return giou_loss * self.weight
 
 
-@MATCH_COST.register_module()
+@MODELS.register_module()
 class FocalLossCost2:
     """FocalLossCost.
      Args:
@@ -134,6 +137,56 @@ class FocalLossCost2:
             1 - self.alpha) * cls_pred.pow(self.gamma)
         pos_cost = -(cls_pred + self.eps).log() * self.alpha * (
             1 - cls_pred).pow(self.gamma)
+        if len(cls_pred.size()) > len(gt_labels.size()):
+            cls_cost = pos_cost[:, gt_labels] - neg_cost[:, gt_labels]
+        else:
+            cls_cost = pos_cost @ gt_labels.T - neg_cost @ gt_labels.T
+        return cls_cost * self.weight
+
+
+# Add alias for backward compatibility
+@MODELS.register_module()
+class FocalLossCost(FocalLossCost2):
+    """Alias for FocalLossCost2 for backward compatibility."""
+    pass
+
+
+@MODELS.register_module()
+class ClassificationCost(object):
+    """ClassificationCost.
+    Args:
+        weight (int | float, optional): loss_weight
+    Examples:
+        >>> from mmdet.core.bbox.match_costs.match_cost import ClassificationCost
+        >>> import torch
+        >>> self = ClassificationCost()
+        >>> cls_pred = torch.rand(4, 3)
+        >>> gt_labels = torch.tensor([0, 1, 2])
+        >>> self(cls_pred, gt_labels)
+        tensor([[-0.3236, -0.3364, -0.2699],
+               [-0.3439, -0.3209, -0.4807],
+               [-0.4099, -0.3795, -0.2929],
+               [-0.1950, -0.1207, -0.2626]])
+    """
+
+    def __init__(self, weight=1.):
+        self.weight = weight
+
+    def __call__(self, cls_pred, gt_labels):
+        """
+        Args:
+            cls_pred (Tensor): Predicted classification logits, shape
+                [num_query, num_class].
+            gt_labels (Tensor): Label of `gt_bboxes`, shape (num_gt,).
+        Returns:
+            torch.Tensor: cls_cost value with weight
+        """
+        # Following the focal loss paper, we use sigmoid focal loss
+        # for classification cost
+        cls_pred = cls_pred.sigmoid()
+        neg_cost = -(1 - cls_pred).log() * (1 - 0.25) * cls_pred.pow(2)
+        pos_cost = -(cls_pred).log() * 0.25 * (1 - cls_pred).pow(2)
+        
         if len(cls_pred.size()) > len(gt_labels.size()):
             cls_cost = pos_cost[:, gt_labels] - neg_cost[:, gt_labels]
         else:

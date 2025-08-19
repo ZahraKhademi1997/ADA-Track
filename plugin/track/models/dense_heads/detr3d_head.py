@@ -15,18 +15,62 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from mmcv.cnn import Linear
-from mmcv.cnn import Linear, bias_init_with_prob, constant_init
+from plugin.track.util.mmcv_util_misc import bias_init_with_prob
 from torch.nn.init import normal_
 
-from mmdet.models.utils.transformer import inverse_sigmoid
-from mmdet.models import HEADS
-from mmcv.runner import force_fp32, auto_fp16
+# from mmdet.models.utils.transformer import inverse_sigmoid
+from plugin.track.util.mmdet_util import inverse_sigmoid
+
+# from mmdet.models import HEADS
+from mmdet3d.registry import MODELS
+# try:
+#     # MMDet 3.x
+#     from mmdet.registry import MODELS as _MMDET_MODELS
+
+#     # Alias the old name so decorators/imports still work:
+#     HEADS = _MMDET_MODELS
+
+#     def build_head(cfg):
+#         return _MMDET_MODELS.build(cfg)
+
+# except Exception:
+#     # MMDet 2.x fallback
+#     from mmdet.models.builder import HEADS, build_head
+
+# from mmcv.runner import force_fp32, auto_fp16
+from plugin.track.util.fp16_utils import auto_fp16, force_fp32
 from mmcv.cnn import Linear, build_activation_layer
 from mmcv.cnn.bricks.transformer import build_positional_encoding
-from mmdet.models.utils import build_transformer
+# from mmdet.models.utils import build_transformer
+try:
+    # MMDet 2.20+ kept it here:
+    from mmdet.models.utils.transformer import build_transformer as _build_tf
+    def build_transformer(cfg):  # noqa: D401
+        """Build transformer (MMDet 2.x)."""
+        return _build_tf(cfg)
+except Exception:
+    try:
+        # Some 2.x releases exposed it here:
+        from mmdet.models.utils import build_transformer as _build_tf
+        def build_transformer(cfg):
+            return _build_tf(cfg)
+    except Exception:
+        # MMDet 3.x: use the unified MODELS registry
+        try:
+            from mmdet.registry import MODELS
+        except Exception:
+            # Very defensive fallback (shouldn't be needed in practice)
+            from mmengine.registry import Registry
+            MODELS = Registry('models')
+
+        def build_transformer(cfg):
+            """Build transformer via MMDet 3.x registry."""
+            return MODELS.build(cfg)
 
 
-@HEADS.register_module()
+
+# @HEADS.register_module()
+@MODELS.register_module()
 class DETR3DAssoTrackingHead(nn.Module):
     """Head of DeformDETR3DCamTrack. 
 

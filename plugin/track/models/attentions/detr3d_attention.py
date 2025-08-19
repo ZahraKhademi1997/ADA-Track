@@ -16,9 +16,25 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from mmcv.cnn import xavier_init, constant_init
-from mmcv.cnn.bricks.registry import ATTENTION
-from mmcv.runner.base_module import BaseModule
+# from mmcv.cnn import xavier_init, constant_init
+from mmengine.model import constant_init, xavier_init
+
+# Use global MODELS registry instead of local registries
+from mmdet3d.registry import MODELS
+
+# from mmcv.cnn.bricks.registry import ATTENTION
+# from mmengine.registry import Registry
+
+# ATTENTION = Registry('attention')
+
+
+
+# from mmcv.runner.base_module import BaseModule
+try:
+    from mmengine.model import BaseModule
+except Exception:
+    from mmcv.runner.base_module import BaseModule
+
 from torch.nn.init import normal_
 
 
@@ -41,7 +57,7 @@ def inverse_sigmoid(x, eps=1e-5):
     return torch.log(x1 / x2)
 
 
-@ATTENTION.register_module()
+@MODELS.register_module()
 class Detr3DCrossAtten(BaseModule):
     """An attention module used in Detr3d. 
     Args:
@@ -124,7 +140,7 @@ class Detr3DCrossAtten(BaseModule):
     def init_weight(self):
         """Default initialization for Parameters of Module."""
         constant_init(self.attention_weights, val=0., bias=0.)
-        xavier_init(self.output_proj, distribution='uniform', bias=0.)
+        xavier_init(self.output_proj)
 
     def forward(self,
                 query,

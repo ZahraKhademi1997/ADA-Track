@@ -19,10 +19,18 @@ import torch.nn as nn
 from torchvision.ops import sigmoid_focal_loss
 from typing import List
 from ...core.structures import Instances
-from mmdet.core import build_assigner
-from mmdet.models import build_loss
-from mmdet.models.builder import LOSSES
-from mmdet.core import reduce_mean
+
+# from mmdet.models import build_loss
+from mmdet3d.registry import MODELS
+
+# from mmdet.models.builder import LOSSES
+from plugin.track.util.mmdet_builder import LOSSES
+
+# from mmdet.core import reduce_mean
+from plugin.track.util.mmdet_util import reduce_mean
+
+# from mmdet.core import build_assigner
+from plugin.track.util.mmdet_builder import build_assigner
 
 
 def is_dist_avail_and_initialized():
@@ -57,7 +65,7 @@ def accuracy(output, target, topk=(1,)):
         res.append(correct_k.mul_(100.0 / batch_size))
     return res
 
-@LOSSES.register_module()
+@MODELS.register_module()
 class ClipMatcher(nn.Module):
     def __init__(self,
                  num_classes,
@@ -85,9 +93,9 @@ class ClipMatcher(nn.Module):
         """
         super().__init__()
         self.num_classes = num_classes
-        self.matcher = build_assigner(assigner)
-        self.loss_cls = build_loss(loss_cls)
-        self.loss_bboxes = build_loss(loss_bbox)
+        self.matcher = MODELS.build(assigner)
+        self.loss_cls = MODELS.build(loss_cls)
+        self.loss_bboxes = MODELS.build(loss_bbox)
         self.loss_predictions = nn.SmoothL1Loss(reduction='none', beta=1.0)
         self.register_buffer('code_weights', torch.tensor(code_weights,
                                                           requires_grad=False))

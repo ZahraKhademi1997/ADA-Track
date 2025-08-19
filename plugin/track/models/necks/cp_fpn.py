@@ -8,9 +8,16 @@
 import torch.nn as nn
 import torch.nn.functional as F
 from mmcv.cnn import ConvModule
-from mmcv.runner import BaseModule, auto_fp16
+# from mmcv.runner import BaseModule, auto_fp16
+try:
+    from mmengine.model import BaseModule
+except Exception:
+    from mmcv.runner.base_module import BaseModule
 
-from mmdet.models import NECKS
+from plugin.track.util.fp16_utils import auto_fp16
+
+# from mmdet.models import NECKS
+from mmdet3d.registry import MODELS as NECKS
 
 ####This FPN remove the unused parameters which can used with checkpoint (with_cp = True in Backbone)
 @NECKS.register_module()

@@ -32,7 +32,7 @@ nus_attributes = ('cycle.with_rider', 'cycle.without_rider',
 
 def create_nuscenes_infos(root_path,
                           info_prefix,
-                          version='v1.0-trainval',
+                          version='v1.0-mini',
                           max_sweeps=10):
     """Create info file of nuscene dataset.
     Given the raw data, generate its related info file in pkl format.
@@ -656,7 +656,7 @@ def generate_record(ann_rec: dict, x1: float, y1: float, x2: float, y2: float,
 if __name__ == '__main__':
 
     # generate .pkl for train, and val
-    create_nuscenes_infos('data/nuscenes', 'ada_track')
+    create_nuscenes_infos('/home/zahra/Documents/Projects/prototype/data/Dataset/nuscenes', 'ada_track')
 
     # generate .pkl for test set
-    create_nuscenes_infos('data/nuscenes', 'ada_track', version='v1.0-test')
+    create_nuscenes_infos('/home/zahra/Documents/Projects/prototype/data/Dataset/nuscenes', 'ada_track', version='v1.0-mini')

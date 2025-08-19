@@ -15,7 +15,8 @@ from torch import nn, Tensor
 from torch.nn import functional as F
 from typing import Optional, List
 
-from mmdet.models.utils.transformer import inverse_sigmoid
+# from mmdet.models.utils.transformer import inverse_sigmoid
+from plugin.track.util.mmdet_util import inverse_sigmoid
 from ...core.structures import Instances
 
 

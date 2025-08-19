@@ -7,14 +7,39 @@
 # ------------------------------------------------------------------------
 
 import numpy as np
-from mmcv.parallel import DataContainer as DC
 import torch
-from mmdet3d.core.bbox import BaseInstance3DBoxes
-from mmdet3d.core.points import BasePoints
-from mmdet.datasets.builder import PIPELINES
-from mmdet.datasets.pipelines import to_tensor
-from mmdet3d.datasets.pipelines import DefaultFormatBundle
+# from mmdet3d.core.bbox import BaseInstance3DBoxes
+from plugin.track.util.bbox_3d.base_box3d import BaseInstance3DBoxes
+# from mmdet3d.core.points import BasePoints
+from plugin.track.util.points import BasePoints
+# from mmdet.datasets.builder import PIPELINES
+# def _get_PIPELINES():
+#     try:
+#         # MMDet 2.x (legacy)
+#         from mmdet.datasets.builder import PIPELINES  # type: ignore
+#         return PIPELINES
+#     except Exception:
+#         try:
+#             # MMDet3D 1.x (MMEngine-based)
+#             from mmdet3d.registry import TRANSFORMS as PIPELINES  # type: ignore
+#             return PIPELINES
+#         except Exception:
+#             # MMDet 3.x (MMEngine-based)
+#             from mmdet.registry import TRANSFORMS as PIPELINES  # type: ignore
+#             return PIPELINES
+# PIPELINES = _get_PIPELINES()
+try:
+    from mmdet3d.registry import TRANSFORMS as PIPELINES
+except ImportError:
+    from mmdet.registry import TRANSFORMS as PIPELINES
+
+# from mmdet.datasets.pipelines import to_tensor
+from plugin.track.util.formatting import to_tensor
+# from mmdet3d.datasets.pipelines import DefaultFormatBundle
+from plugin.track.util.formatting import DefaultFormatBundle
 import mmcv
+# from mmcv.parallel import DataContainer as DC
+from plugin.track.util.data_container import DataContainer as DC
 from nuscenes.utils.data_classes import RadarPointCloud
 
 

@@ -10,8 +10,32 @@
 
 
 from collections import OrderedDict
-from mmcv.runner import BaseModule
-from mmdet.models.builder import BACKBONES
+# from mmcv.runner import BaseModule
+try:
+    from mmengine.model import BaseModule
+except Exception:
+    from mmcv.runner.base_module import BaseModule
+
+
+# from mmdet.models.builder import BACKBONES
+# --- MMDet registry compat (2.x vs 3.x) --------------------------------------
+try:
+    # MMDet 3.x - use mmdet3d registry for consistency
+    from mmdet3d.registry import MODELS as _MMDET_MODELS
+
+    # Keep old names so existing code/decorators keep working:
+    BACKBONES = _MMDET_MODELS
+
+    def build_backbone(cfg):
+        return _MMDET_MODELS.build(cfg)
+
+except Exception:
+    # MMDet 2.x fallback
+    from mmdet.models.builder import BACKBONES, build_backbone
+# -----------------------------------------------------------------------------
+
+
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F

@@ -8,18 +8,166 @@
 
 import numpy as np
 import mmcv
-from mmcv import is_tuple_of
-from mmcv.utils import build_from_cfg
+# from mmcv import is_tuple_of # (1)
+try:
+     from mmengine.utils import is_tuple_of  # if available
+except Exception:
+     def is_tuple_of(seq, expected_type, length=None):
+         ok = isinstance(seq, tuple) and all(isinstance(x, expected_type) for x in seq)
+         return ok and (length is None or len(seq) == length)
 
-from mmdet3d.core import VoxelGenerator
-from mmdet3d.core.bbox import box_np_ops
-from mmdet.datasets.builder import PIPELINES
-from mmdet.datasets.pipelines import RandomFlip
+from mmengine.registry import TRANSFORMS  
+from mmcv.transforms import BaseTransform
 
+# from mmcv.utils import build_from_cfg # (2)
+from mmengine.registry import build_from_cfg
+
+# from mmdet3d.core import VoxelGenerator # (3)
+from plugin.track.util.voxel_generator import VoxelGenerator
+
+# from mmdet3d.core.bbox import box_np_ops # (4)
+from plugin.track.util import box_np_ops 
+
+
+# from mmdet.datasets.builder import PIPELINES
+# from mmdet.datasets.pipelines import RandomFlip
+try:
+    # MMDet 2.x (legacy)
+    from mmdet.datasets.builder import PIPELINES
+except Exception:
+    try:
+        # MMDet3D 1.x (MMEngine-based)
+        from mmdet3d.registry import TRANSFORMS as PIPELINES
+    except Exception:
+        # MMDet 3.x (MMEngine-based)
+        from mmdet.registry import TRANSFORMS as PIPELINES
+
+# --- RandomFlip path moved in MMDet 3.x ---
+try:
+    # MMDet 2.x
+    from mmdet.datasets.pipelines import RandomFlip
+except Exception:
+    # MMDet 3.x
+    from mmdet.datasets.transforms import RandomFlip
 import torch
-from PIL import Image
 
-@PIPELINES.register_module()
+@TRANSFORMS.register_module()
+class FormatBundle3DTrack(BaseTransform):
+    """Convert images to torch (V,C,H,W) and numpy arrays to tensors."""
+    def __init__(self, keys=None):
+        self.keys = keys  # kept for compatibility; not strictly needed here
+
+    def transform(self, results):
+        imgs = results['img']
+        if isinstance(imgs, list):
+            tens = []
+            for im in imgs:
+                if im.ndim == 3:  # HWC -> CHW
+                    im = im.transpose(2, 0, 1)
+                tens.append(torch.from_numpy(im))
+            results['img'] = torch.stack(tens, dim=0)  # [V, C, H, W]
+        elif isinstance(imgs, np.ndarray):
+            if imgs.ndim == 3:
+                imgs = imgs.transpose(2, 0, 1)
+            results['img'] = torch.from_numpy(imgs)
+
+        # convert any remaining numpy arrays to tensors
+        for k, v in list(results.items()):
+            if k == 'img':
+                continue
+            if isinstance(v, np.ndarray):
+                results[k] = torch.from_numpy(v)
+
+        # ensure img_metas-like dict
+        meta = results.get('img_metas') or {}
+        for mk in ('filename', 'ori_shape', 'img_shape', 'pad_shape',
+                   'lidar2img', 'depth2img', 'cam2img',
+                   'scale_factor', 'flip',
+                   'pcd_horizontal_flip', 'pcd_vertical_flip',
+                   'box_mode_3d', 'box_type_3d',
+                   'img_norm_cfg', 'pcd_trans', 'sample_idx',
+                   'pcd_scale_factor', 'pcd_rotation',
+                   'pts_filename', 'transformation_3d_flow',
+                   'scene_token'):
+            if mk in results:
+                meta[mk] = results[mk]
+        results['img_metas'] = meta
+        return results
+    
+@TRANSFORMS.register_module()
+class Collect3D(BaseTransform):
+    """Old-style collector: returns just the requested keys and meta."""
+    def __init__(self, keys, meta_keys=()):
+        self.keys = keys
+        self.meta_keys = meta_keys
+
+    def transform(self, results):
+        data = {k: results[k] for k in self.keys if k in results}
+        meta = {k: results[k] for k in self.meta_keys if k in results}
+        # keep img if present but not explicitly listed
+        if 'img' in results and 'img' not in data:
+            data['img'] = results['img']
+        data['img_metas'] = meta
+        return data
+
+
+@TRANSFORMS.register_module()
+class Pad3D(BaseTransform):
+    """Pad single or multi-view images in `results['img']`.
+    Either `size_divisor` or `size` must be given.
+    """
+    def __init__(self, size_divisor: int = None, size=None, pad_val: int = 0):
+        assert (size_divisor is None) ^ (size is None), \
+            'Provide exactly one of `size_divisor` or `size`.'
+        self.size_divisor = size_divisor
+        self.size = size
+        self.pad_val = pad_val
+
+    def _pad_img(self, img):
+        h, w = img.shape[:2]
+        if self.size is not None:
+            th, tw = int(self.size[0]), int(self.size[1])
+        else:
+            th = int(np.ceil(h / self.size_divisor) * self.size_divisor)
+            tw = int(np.ceil(w / self.size_divisor) * self.size_divisor)
+        pad_h, pad_w = max(th - h, 0), max(tw - w, 0)
+        if (pad_h | pad_w) == 0:
+            return img, (h, w)
+        if img.ndim == 3:
+            pad_cfg = ((0, pad_h), (0, pad_w), (0, 0))
+        else:
+            pad_cfg = ((0, pad_h), (0, pad_w))
+        img = np.pad(img, pad_cfg, mode='constant', constant_values=self.pad_val)
+        return img, (th, tw)
+
+    def transform(self, results: dict) -> dict:
+        imgs = results.get('img', None)
+        if imgs is None:
+            # try alternate common keys if your pipeline uses them
+            imgs = results.get('imgs', results.get('img_list', None))
+        if imgs is None:
+            return results  # nothing to do
+
+        if isinstance(imgs, list):
+            new_imgs, pad_shapes = [], []
+            for im in imgs:
+                new_im, (H, W) = self._pad_img(im)
+                new_imgs.append(new_im)
+                pad_shapes.append((H, W))
+            results['img'] = new_imgs
+            results['pad_shape'] = pad_shapes
+        else:
+            new_im, (H, W) = self._pad_img(imgs)
+            results['img'] = new_im
+            results['pad_shape'] = (H, W)
+
+        results['pad_fixed_size'] = self.size
+        results['pad_size_divisor'] = self.size_divisor
+        return results
+
+
+
+@TRANSFORMS.register_module()
 class LoadMultiViewImageFromFilesCustom(object):
     """Load multi channel images from a list of separate channel files.
 
