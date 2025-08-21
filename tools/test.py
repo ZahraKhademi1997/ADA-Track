@@ -102,10 +102,10 @@ from torch.utils.data._utils.collate import default_collate
 
 def build_dataset(cfg):
     """Build a dataset from its cfg dict via MMEngine registry."""
-    print(f"🔍 Building dataset with config: {cfg}")
+    # print(f"🔍 Building dataset with config: {cfg}")
     dataset = DATASETS.build(cfg)
     print(f"🔍 Dataset built: {type(dataset)}")
-    print(f"🔍 Dataset file: {dataset.__class__.__module__}")
+    # print(f"🔍 Dataset file: {dataset.__class__.__module__}")
     return dataset
 
 def build_dataloader(dataset,

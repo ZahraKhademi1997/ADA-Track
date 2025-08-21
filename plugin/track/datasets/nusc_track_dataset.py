@@ -1506,11 +1506,6 @@ class NuScenesTrackDataset(Dataset):
                 from plugin.track.util.bbox_3d.lidar_box3d import LiDARInstance3DBoxes
         log_file = "work_dirs/dataset_debug.log"
         os.makedirs("work_dirs", exist_ok=True)
-        with open(log_file, 'a') as f:
-            f.write(f"[{time.time()}] 🔍 Starting combined GT + detection visualization for sample {index}\n")
-            f.write(f"[{time.time()}] 🔍 Sample token: {sample_info['token']}\n")
-            f.write(f"[{time.time()}] 🔍 Scene token: {sample_info['scene_token']}\n")
-            f.write(f"[{time.time()}] 🔍 Timestamp: {sample_info.get('timestamp', 'N/A')}\n")
         
         # Only save first few samples to avoid too many files
         if index > 5:
@@ -1522,6 +1517,11 @@ class NuScenesTrackDataset(Dataset):
         
         # Get sample info
         sample_info = self.data_infos[index]
+        with open(log_file, 'a') as f:
+            f.write(f"[{time.time()}] 🔍 Starting combined GT + detection visualization for sample {index}\n")
+            f.write(f"[{time.time()}] 🔍 Sample token: {sample_info['token']}\n")
+            f.write(f"[{time.time()}] 🔍 Scene token: {sample_info['scene_token']}\n")
+            f.write(f"[{time.time()}] 🔍 Timestamp: {sample_info.get('timestamp', 'N/A')}\n")
         with open(log_file, 'a') as f:
             f.write(f"[{time.time()}]   📊 Sample info: {sample_info['token']}\n")
             f.write(f"[{time.time()}]   🔍 Detection result keys: {list(detection_result.keys())}\n")
@@ -1633,12 +1633,12 @@ class NuScenesTrackDataset(Dataset):
             
             # Convert sensor2lidar to lidar2cam (same as GT visualization)
             lidar2cam_r = np.linalg.inv(sensor2lidar_rotation)
-            lidar2cam_t = sensor2lidar_translation @ lidar2cam_r.T
+            lidar2cam_t = -lidar2cam_r @ sensor2lidar_translation  # Corrected translation
             
             # Build the transformation matrix manually (same as in prepare_test_data)
             lidar2cam_rt = np.eye(4)
             lidar2cam_rt[:3, :3] = lidar2cam_r
-            lidar2cam_rt[:3, 3] = -lidar2cam_t
+            lidar2cam_rt[:3, 3] = lidar2cam_t  # Corrected placement
             
             # Build viewpad
             viewpad = np.eye(4)
@@ -1654,16 +1654,15 @@ class NuScenesTrackDataset(Dataset):
             # Draw both GT boxes (green) and detection boxes (red) on the same image
             img_with_boxes = img.copy()
             
-            # Draw GT boxes first (green) - only first 3 for debugging
+            # Draw GT boxes first (green) - show all visible boxes
             gt_boxes_drawn = 0
             try:
                 from plugin.track.util.core.image_vis import draw_lidar_bbox3d_on_img
                 
-                # For debugging: only draw first 3 GT boxes
+                # Draw all GT boxes
                 if len(gt_boxes_lidar) > 0:
-                    gt_boxes_debug = gt_boxes_lidar[:3]  # Only first 3 boxes
                     img_with_boxes = draw_lidar_bbox3d_on_img(
-                        gt_boxes_debug, img_with_boxes, lidar2img_rt, color=(0, 255, 0), thickness=2)
+                        gt_boxes_lidar, img_with_boxes, lidar2img_rt, color=(0, 255, 0), thickness=2)
                 else:
                     img_with_boxes = img_with_boxes
                 
@@ -1682,7 +1681,7 @@ class NuScenesTrackDataset(Dataset):
                 
                 # Check which boxes are in front of camera (positive z in camera coordinates)
                 gt_visible = gt_centers_cam[:, 2] > 0  # [N]
-                gt_boxes_drawn = min(3, gt_visible.sum())  # Only count first 3 for debugging
+                gt_boxes_drawn = gt_visible.sum()  # Count all visible boxes
                 
                 with open(log_file, 'a') as f:
                     f.write(f"[{time.time()}]   ✅ Drew {gt_boxes_drawn} GT boxes (green) on {cam_name}\n")
@@ -1711,13 +1710,12 @@ class NuScenesTrackDataset(Dataset):
                     f.write(f"[{time.time()}]   🔄 Converted detection boxes to bottom-center for {cam_name}\n")
                     f.write(f"[{time.time()}]   📦 Detection boxes range: x[{det_boxes[:, 0].min():.3f}, {det_boxes[:, 0].max():.3f}], y[{det_boxes[:, 1].min():.3f}, {det_boxes[:, 1].max():.3f}], z[{det_boxes[:, 2].min():.3f}, {det_boxes[:, 2].max():.3f}]\n")
                 
-                # Draw detection boxes on top of GT boxes (red) - only first 3 for debugging
+                # Draw detection boxes on top of GT boxes (red) - show all visible boxes
                 try:
-                    # For debugging: only draw first 3 detection boxes
+                    # Draw all detection boxes
                     if len(det_boxes_lidar) > 0:
-                        det_boxes_debug = det_boxes_lidar[:3]  # Only first 3 boxes
                         img_with_boxes = draw_lidar_bbox3d_on_img(
-                            det_boxes_debug, img_with_boxes, lidar2img_rt, color=(255, 0, 0), thickness=3)
+                            det_boxes_lidar, img_with_boxes, lidar2img_rt, color=(255, 0, 0), thickness=3)
                     else:
                         img_with_boxes = img_with_boxes
                     
@@ -1735,7 +1733,7 @@ class NuScenesTrackDataset(Dataset):
                     
                     # Check which boxes are in front of camera (positive z in camera coordinates)
                     det_visible = det_centers_cam[:, 2] > 0  # [N]
-                    det_boxes_drawn = min(3, det_visible.sum())  # Only count first 3 for debugging
+                    det_boxes_drawn = det_visible.sum()  # Count all visible boxes
                     
                     with open(log_file, 'a') as f:
                         f.write(f"[{time.time()}]   ✅ Drew {det_boxes_drawn} detection boxes (red) on {cam_name}\n")
