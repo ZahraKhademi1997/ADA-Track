@@ -1072,9 +1072,6 @@ class AlternatingDetAssoCamTracker(MUTRMVXTwoStageDetector):
             # 1. Input Data Structure
             print("\n📥 INPUT DATA STRUCTURE:")
             print("-" * 40)
-            print(f"• img shape: {img.shape if img is not None else 'None'} (B, num_cams, C, H, W)")
-            print(f"• points shape: {points[0].shape if points and points[0] else 'None'} (N, 4) - LiDAR points")
-            print(f"• radar shape: {radar[0].shape if radar and radar[0] else 'None'} (N, R) - Radar features")
             print(f"• img_metas keys: {list(img_metas[0].keys()) if isinstance(img_metas, list) else list(img_metas.keys())}")
             
             # 2. Metadata Details

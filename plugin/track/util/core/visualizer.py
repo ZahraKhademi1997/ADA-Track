@@ -5,8 +5,8 @@ import mmcv
 import numpy as np
 import trimesh
 
-# from .image_vis import (draw_camera_bbox3d_on_img, draw_depth_bbox3d_on_img,
-#                         draw_lidar_bbox3d_on_img)
+from .image_vis import (draw_camera_bbox3d_on_img, draw_depth_bbox3d_on_img,
+                        draw_lidar_bbox3d_on_img)
 
 
 def _write_obj(points, out_filename):

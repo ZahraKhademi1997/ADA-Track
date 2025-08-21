@@ -63,3 +63,42 @@ mmdet3d                   1.4.0                    pypi_0    pypi
 mmengine                  0.10.7                   pypi_0    pypi
 mmsegmentation            1.2.2                    pypi_0    pypi
 ```
+
+# Debuging
+## REading consistence info from log file
+```
+tail -100 work_dirs/dataset_debug.log
+```
+
+# 3D Bounding Box Visualization Fixes
+
+## Z-Origin Mismatch Issue
+
+### Problem Description
+When visualizing 3D bounding boxes on multi-view camera images, there was a systematic vertical misalignment where boxes appeared shifted upward from their corresponding objects. This was caused by a coordinate system mismatch between:
+
+- **nuScenes annotations**: Use **center origin** (geometric center of the box)
+- **MMDet3D's LiDARInstance3DBoxes**: Expects **bottom-center origin** (bottom of the box)
+
+### Technical Details
+The `LiDARInstance3DBoxes.corners` method uses relative origin `(0.5, 0.5, 0)` which corresponds to the bottom-center of the box. When nuScenes center coordinates are passed directly to `LiDARInstance3DBoxes`, the corners are computed relative to the wrong origin, causing a vertical offset of approximately `height/2`.
+
+### Solution Implemented
+In `plugin/track/datasets/nusc_track_dataset.py`, before creating `LiDARInstance3DBoxes`, we convert the z-coordinates from center to bottom-center:
+
+```python
+# Convert nuScenes center coordinates to bottom-center for LiDARInstance3DBoxes
+gt_boxes_converted = gt_boxes.copy()
+gt_boxes_converted[:, 2] = gt_boxes[:, 2] - gt_boxes[:, 5] / 2  # z_center -> z_bottom
+gt_boxes_lidar = LiDARInstance3DBoxes(gt_boxes_converted, box_dim=gt_boxes_converted.shape[-1])
+```
+
+### Verification
+The fix includes debug logging to verify the conversion:
+- Original z range: Shows nuScenes center coordinates
+- Converted z range: Shows bottom-center coordinates after conversion
+- Boxes should now align properly with ground truth objects in all camera views
+
+### Related Files
+- `plugin/track/datasets/nusc_track_dataset.py`: Main fix implementation
+- `plugin/track/util/bbox_3d/lidar_box3d.py`: LiDARInstance3DBoxes implementation showing bottom-center origin

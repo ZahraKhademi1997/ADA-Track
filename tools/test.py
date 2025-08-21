@@ -6,11 +6,59 @@
 # Copyright (c) 2022 MARS Lab. All Rights Reserved.
 # ------------------------------------------------------------------------
 
+# Force use of our dataset version instead of SOTA_models
+import sys
+import os
+current_dir = os.path.dirname(os.path.abspath(__file__))
+project_root = os.path.dirname(current_dir)
+sys.path.insert(0, project_root)  # Add our project root first
+
+# Set logging level to reduce verbose output - do this BEFORE any imports
+import logging
+import warnings
+import sys
+
+# Completely suppress all INFO and WARNING messages
+logging.getLogger('mmengine').setLevel(logging.CRITICAL)
+logging.getLogger('mmdet3d').setLevel(logging.CRITICAL)
+logging.getLogger('mmdet').setLevel(logging.CRITICAL)
+logging.getLogger('mmcv').setLevel(logging.CRITICAL)
+
+# Also suppress warnings
+warnings.filterwarnings('ignore')
+
+# Set root logger to CRITICAL level to catch any other verbose logging
+logging.getLogger().setLevel(logging.CRITICAL)
+
+# Disable stdout for mmengine logging
+class SuppressMMEngineLogging:
+    def __enter__(self):
+        self.original_stdout = sys.stdout
+        sys.stdout = open('/dev/null', 'w')
+        return self
+    
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        sys.stdout.close()
+        sys.stdout = self.original_stdout
+
+# Create a custom handler that filters out INFO messages
+class InfoFilter(logging.Filter):
+    def filter(self, record):
+        return record.levelno >= logging.ERROR
+
+# Apply the filter to all loggers
+for logger_name in ['mmengine', 'mmdet3d', 'mmdet', 'mmcv']:
+    logger = logging.getLogger(logger_name)
+    logger.addFilter(InfoFilter())
+    logger.propagate = False  # Prevent propagation to root logger
+
+# Disable all logging output globally
+logging.disable(logging.CRITICAL)
+
 import argparse
 import mmcv
 import os
 import torch
-import warnings
 # from mmcv import Config, DictAction
 try:
      # MMEngine / MMCV 2.x
@@ -54,7 +102,11 @@ from torch.utils.data._utils.collate import default_collate
 
 def build_dataset(cfg):
     """Build a dataset from its cfg dict via MMEngine registry."""
-    return DATASETS.build(cfg)
+    print(f"🔍 Building dataset with config: {cfg}")
+    dataset = DATASETS.build(cfg)
+    print(f"🔍 Dataset built: {type(dataset)}")
+    print(f"🔍 Dataset file: {dataset.__class__.__module__}")
+    return dataset
 
 def build_dataloader(dataset,
                      samples_per_gpu=1,
@@ -93,38 +145,43 @@ if repo_root not in sys.path:
     sys.path.insert(0, repo_root)
 
 # --- import only the modules that declare @MODELS.register_module ---
-importlib.import_module('plugin.track.models.dense_heads.petr_head')        # registers PETRAssoTrackingHead
-importlib.import_module('plugin.track.models.detectors.mutr_mvx_two_stage') # your detector base
-importlib.import_module('plugin.track.models.trackers.tracker')             # AlternatingDetAssoCamTracker
-# Import attention modules to register them
-importlib.import_module('plugin.track.models.attentions.petr_attention')    # registers PETRMultiheadAttention
-importlib.import_module('plugin.track.models.attentions.detr3d_attention')  # registers Detr3DCrossAtten
-importlib.import_module('plugin.track.models.attentions.masked_self_attention')  # registers MaskedDetectionAndTrackSelfAttention
-importlib.import_module('plugin.track.models.attentions.association_network')  # registers association network components
-# Disable flash attention for better compatibility
-# importlib.import_module('plugin.track.models.attentions.flash_attention')  # registers FlashMHA
-# Import transformer modules to register them
-importlib.import_module('plugin.track.models.transformers.petr_transformer')  # registers PETRAssoTrackingTransformer
-importlib.import_module('plugin.track.models.transformers.detr3d_transformer')  # registers DETR3D transformer components
-# Import dense head modules to register them
-importlib.import_module('plugin.track.models.dense_heads.detr3d_head')  # registers DETR3DAssoTrackingHead
-# Import backbone and neck modules to register them
-importlib.import_module('plugin.track.models.backbones.vov_net_cp')  # registers VoVNetCP backbone
-importlib.import_module('plugin.track.models.necks.cp_fpn')  # registers CPFPN neck
-# Import loss modules to register them
-importlib.import_module('plugin.track.models.losses.parallel_matcher')  # registers ParallelMatcher
-importlib.import_module('plugin.track.models.losses.clip_matcher')  # registers ClipMatcher
-# Import utils modules to register them
-importlib.import_module('plugin.track.models.utils.positional_encoding')  # registers positional encoding components
-importlib.import_module('plugin.track.models.utils.assigner')  # registers assigner components
-# Import core components to register them
-importlib.import_module('plugin.track.core.bbox.coders.bbox_coder')  # registers DETRTrack3DCoder
-importlib.import_module('plugin.track.core.bbox.match_costs.match_cost')  # registers match cost components
-# Import dataset components to register them
-importlib.import_module('plugin.track.datasets.nusc_track_dataset')  # registers NuScenesTrackDataset
-# Import pipeline components to register them
-importlib.import_module('plugin.track.datasets.pipelines.mutr_pipelines')  # registers pipeline components
-importlib.import_module('plugin.track.datasets.pipelines.transforms_3d')  # registers transform components
+print("🔧 Importing model components (suppressing verbose output)...")
+from contextlib import redirect_stdout, redirect_stderr
+with open(os.devnull, 'w') as devnull:
+    with redirect_stdout(devnull), redirect_stderr(devnull):
+        importlib.import_module('plugin.track.models.dense_heads.petr_head')        # registers PETRAssoTrackingHead
+        importlib.import_module('plugin.track.models.detectors.mutr_mvx_two_stage') # your detector base
+        importlib.import_module('plugin.track.models.trackers.tracker')             # AlternatingDetAssoCamTracker
+        # Import attention modules to register them
+        importlib.import_module('plugin.track.models.attentions.petr_attention')    # registers PETRMultiheadAttention
+        importlib.import_module('plugin.track.models.attentions.detr3d_attention')  # registers Detr3DCrossAtten
+        importlib.import_module('plugin.track.models.attentions.masked_self_attention')  # registers MaskedDetectionAndTrackSelfAttention
+        importlib.import_module('plugin.track.models.attentions.association_network')  # registers association network components
+        # Disable flash attention for better compatibility
+        # importlib.import_module('plugin.track.models.attentions.flash_attention')  # registers FlashMHA
+        # Import transformer modules to register them
+        importlib.import_module('plugin.track.models.transformers.petr_transformer')  # registers PETRAssoTrackingTransformer
+        importlib.import_module('plugin.track.models.transformers.detr3d_transformer')  # registers DETR3D transformer components
+        # Import dense head modules to register them
+        importlib.import_module('plugin.track.models.dense_heads.detr3d_head')  # registers DETR3DAssoTrackingHead
+        # Import backbone and neck modules to register them
+        importlib.import_module('plugin.track.models.backbones.vov_net_cp')  # registers VoVNetCP backbone
+        importlib.import_module('plugin.track.models.necks.cp_fpn')  # registers CPFPN neck
+        # Import loss modules to register them
+        importlib.import_module('plugin.track.models.losses.parallel_matcher')  # registers ParallelMatcher
+        importlib.import_module('plugin.track.models.losses.clip_matcher')  # registers ClipMatcher
+        # Import utils modules to register them
+        importlib.import_module('plugin.track.models.utils.positional_encoding')  # registers positional encoding components
+        importlib.import_module('plugin.track.models.utils.assigner')  # registers assigner components
+        # Import core components to register them
+        importlib.import_module('plugin.track.core.bbox.coders.bbox_coder')  # registers DETRTrack3DCoder
+        importlib.import_module('plugin.track.core.bbox.match_costs.match_cost')  # registers match cost components
+        # Import dataset components to register them
+        importlib.import_module('plugin.track.datasets.nusc_track_dataset')  # registers NuScenesTrackDataset
+        # Import pipeline components to register them
+        importlib.import_module('plugin.track.datasets.pipelines.mutr_pipelines')  # registers pipeline components
+        importlib.import_module('plugin.track.datasets.pipelines.transforms_3d')  # registers transform components
+print("✅ Model components imported successfully")
 # (add others you need: datasets, transforms, etc., but DO NOT import plugin.track.api.*)
 # -------------------------------------------------------------------
 
@@ -424,7 +481,55 @@ def main():
 
 
     # build the dataloader
+    import datetime
+    
+    # Use the same output directory as the test script
+    if args.out:
+        results_dir = args.out
+    else:
+        results_dir = "work_dirs/results"
+    os.makedirs(results_dir, exist_ok=True)
+    
+    # Set environment variable so dataset can use the same directory
+    os.environ['TEST_OUTPUT_DIR'] = results_dir
+    
+    # Find the most recent log file or create a new one
+    log_files = [f for f in os.listdir(results_dir) if f.startswith("pkl_loading_log_")]
+    if log_files:
+        latest_log = max(log_files, key=lambda x: os.path.getctime(os.path.join(results_dir, x)))
+        log_file = os.path.join(results_dir, latest_log)
+    else:
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        log_file = os.path.join(results_dir, f"pkl_loading_log_{timestamp}.txt")
+    
+    # with open(log_file, 'a') as f:
+    #     f.write(f"\n🔧 BUILDING DATASET:\n")
+    #     f.write(f"   - Config file: {args.config}\n")
+    #     f.write(f"   - Test data config: {cfg.data.test}\n")
+    
     dataset = build_dataset(cfg.data.test)
+    
+            # print(f"🔍 DEBUG: Dataset built successfully")
+        # print(f"🔍 DEBUG: Dataset type: {type(dataset)}")
+        # print(f"🔍 DEBUG: Dataset class name: {dataset.__class__.__name__}")
+        # print(f"🔍 DEBUG: Dataset module: {dataset.__class__.__module__}")
+    
+    # with open(log_file, 'a') as f:
+    #     f.write(f"   - Dataset type: {type(dataset)}\n")
+    #     f.write(f"   - Dataset class name: {dataset.__class__.__name__}\n")
+    #     f.write(f"   - Dataset module: {dataset.__class__.__module__}\n")
+    #     f.write(f"   - Dataset length: {len(dataset)}\n")
+    #     f.write(f"   - Samples per GPU: {samples_per_gpu}\n")
+    #     f.write(f"   - Workers per GPU: {cfg.data.workers_per_gpu}\n")
+    #     f.write("="*80 + "\n")
+    
+    # print(f"\n" + "="*80)
+    # print(f"📄 Dataset building details logged to: {log_file}")
+    # print(f"   - Results directory: {results_dir}")
+    # print(f"   - Log file exists: {os.path.exists(log_file)}")
+    # print(f"   - Current working directory: {os.getcwd()}")
+    # print(f"="*80 + "\n")
+    
     data_loader = build_dataloader(
         dataset,
         samples_per_gpu=samples_per_gpu,
@@ -435,14 +540,26 @@ def main():
     # build the model and load checkpoint
     cfg.model.train_cfg = None
     # model = build_detector(cfg.model, test_cfg=cfg.get('test_cfg'))
-    model = _build_detector(cfg.model, test_cfg=cfg.get('test_cfg'))
+    
+    # Suppress output during model building
+    from contextlib import redirect_stdout, redirect_stderr
+    
+    print("🔧 Building model (suppressing verbose output)...")
+    with open(os.devnull, 'w') as devnull:
+        with redirect_stdout(devnull), redirect_stderr(devnull):
+            model = _build_detector(cfg.model, test_cfg=cfg.get('test_cfg'))
+    print("✅ Model built successfully")
     # print('Model built:', type(model))
     
     fp16_cfg = cfg.get('fp16', None)
     if fp16_cfg is not None:
         wrap_fp16_model(model)
-    print('Loading from {}'.format(args.checkpoint))
-    checkpoint = load_checkpoint(model, args.checkpoint, map_location='cpu')
+    
+    print('Loading checkpoint from {}'.format(args.checkpoint))
+    with open(os.devnull, 'w') as devnull:
+        with redirect_stdout(devnull), redirect_stderr(devnull):
+            checkpoint = load_checkpoint(model, args.checkpoint, map_location='cpu')
+    print('✅ Checkpoint loaded successfully')
     if args.fuse_conv_bn:
         model = fuse_conv_bn(model)
     # old versions did not save class info in checkpoints, this walkaround is
@@ -462,6 +579,16 @@ def main():
             broadcast_buffers=False)
         outputs = multi_gpu_test(model, data_loader, args.tmpdir,
                                  args.gpu_collect)
+
+    # Visualize combined GT + detection results for the first few samples
+    print("🎨 Visualizing combined GT + detection results...")
+    try:
+        dataset.visualize_combined_results(outputs, max_samples=3)
+        print("✅ Combined visualization completed")
+    except Exception as e:
+        print(f"❌ Combined visualization failed: {e}")
+        import traceback
+        traceback.print_exc()
 
     rank, _ = get_dist_info()
     if rank == 0:
