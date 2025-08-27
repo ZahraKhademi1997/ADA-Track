@@ -17,7 +17,8 @@ from mmcv.cnn.bricks.transformer import (BaseTransformerLayer,
                                          TransformerLayerSequence,
                                          build_transformer_layer_sequence)
 
-from mmdet3d.registry import MODELS   # use 3D registry
+from mmdet3d.registry import MODELS
+from mmengine.registry import MODELS as ENGINE_MODELS   # use 3D registry
 
 # from mmdet.models.utils.builder import TRANSFORMER
 from mmcv.cnn import build_norm_layer
@@ -78,6 +79,7 @@ def inverse_sigmoid(x, eps=1e-5):
     
 # @TRANSFORMER.register_module()
 @MODELS.register_module()
+@ENGINE_MODELS.register_module()
 class PETRAssoTrackingTransformer(BaseModule):
     """Implements the DETR transformer.
     Following the official DETR implementation, this module copy-paste
@@ -172,6 +174,7 @@ class PETRAssoTrackingTransformer(BaseModule):
 
 # @TRANSFORMER_LAYER_SEQUENCE.register_module()
 @MODELS.register_module()
+@ENGINE_MODELS.register_module()
 class PETRAssoTrackingTransformerDecoder(TransformerLayerSequence):
     """Implements the decoder in DETR transformer.
     Args:
@@ -324,6 +327,7 @@ class PETRAssoTrackingTransformerDecoder(TransformerLayerSequence):
 
 # @TRANSFORMER_LAYER.register_module()
 @MODELS.register_module()
+@ENGINE_MODELS.register_module()
 class PETRTransformerDecoderLayer(BaseTransformerLayer):
     """Implements decoder layer in DETR transformer.
     Args:

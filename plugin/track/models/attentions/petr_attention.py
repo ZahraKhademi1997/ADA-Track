@@ -30,6 +30,7 @@ class ModuleList(BaseModule, nn.ModuleList):
 
 # Use global MODELS registry instead of local registries
 from mmdet3d.registry import MODELS
+from mmengine.registry import MODELS as ENGINE_MODELS
 
 # from mmcv.cnn.bricks.registry import (ATTENTION,TRANSFORMER_LAYER,
 #                                       TRANSFORMER_LAYER_SEQUENCE)
@@ -43,6 +44,7 @@ from plugin.track.util.mmcv_util_misc import deprecated_api_warning
 
 
 @MODELS.register_module()
+@ENGINE_MODELS.register_module()
 class PETRMultiheadAttention(BaseModule):
     """A wrapper for ``torch.nn.MultiheadAttention``.
     This module implements MultiheadAttention with identity connection,
@@ -186,6 +188,7 @@ class PETRMultiheadAttention(BaseModule):
 
 
 @MODELS.register_module()
+@ENGINE_MODELS.register_module()
 class PETRMultiheadRegularAttention(BaseModule):
     """A wrapper for ``torch.nn.MultiheadAttention`` (regular version, not flash).
     This module implements MultiheadAttention with identity connection,

@@ -22,6 +22,7 @@ from ...core.structures import Instances
 
 # from mmdet.models import build_loss
 from mmdet3d.registry import MODELS
+from mmengine.registry import MODELS as ENGINE_MODELS
 
 # from mmdet.models.builder import LOSSES
 from plugin.track.util.mmdet_builder import LOSSES
@@ -66,6 +67,7 @@ def accuracy(output, target, topk=(1,)):
     return res
 
 @MODELS.register_module()
+@ENGINE_MODELS.register_module()
 class ClipMatcher(nn.Module):
     def __init__(self,
                  num_classes,
@@ -93,9 +95,9 @@ class ClipMatcher(nn.Module):
         """
         super().__init__()
         self.num_classes = num_classes
-        self.matcher = MODELS.build(assigner)
-        self.loss_cls = MODELS.build(loss_cls)
-        self.loss_bboxes = MODELS.build(loss_bbox)
+        self.matcher = ENGINE_MODELS.build(assigner)
+        self.loss_cls = ENGINE_MODELS.build(loss_cls)
+        self.loss_bboxes = ENGINE_MODELS.build(loss_bbox)
         self.loss_predictions = nn.SmoothL1Loss(reduction='none', beta=1.0)
         self.register_buffer('code_weights', torch.tensor(code_weights,
                                                           requires_grad=False))

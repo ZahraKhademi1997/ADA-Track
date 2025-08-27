@@ -18,6 +18,7 @@ from contextlib import nullcontext
 # from mmdet.registry import MODELS
 # DETECTORS = MODELS
 from mmdet3d.registry import MODELS
+from mmengine.registry import MODELS as ENGINE_MODELS
 
 # from mmdet3d.core.bbox.coders import build_bbox_coder
 from plugin.track.util.mmdet_builder import build_bbox_coder
@@ -42,6 +43,7 @@ from .runtime_tracker_base import RuntimeTrackerBase
 
 
 @MODELS.register_module()
+@ENGINE_MODELS.register_module()
 class AlternatingDetAssoCamTracker(MUTRMVXTwoStageDetector):
     """Tracker which support image w, w/o radar."""
 

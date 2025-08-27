@@ -39,6 +39,20 @@ pip install nuscenes-devkit==1.1.10 motmetrics==1.1.3
 PYTHONPATH=/home/zahra/Documents/Projects/prototype/3D-MOTR-codes/SOTA_models/ADA-Track-main:$PYTHONPATH python ./tools/test.py     /home/zahra/Documents/Projects/prototype/3D-MOTR-codes/SOTA_models/ADA-Track-main/plugin/configs/ada_track_petr.py     /home/zahra/Documents/Projects/prototype/3D-MOTR-codes/SOTA_models/ADA-Track-main/work_dirs/pretrained/ada_track_petr_epoch24.pth     --seed 42     --eval map     --out work_dirs/results
 ```
 
+## Training on 8 GPUs
+```
+PYTHONPATH=/home/zahra/Documents/Projects/prototype/3D-MOTR-codes/SOTA_models/ADA-Track-main:$PYTHONPATH python ./tools/train_tracker.py /home/zahra/Documents/Projects/prototype/3D-MOTR-codes/SOTA_models/ADA-Track-main/plugin/configs/ada_track_petr.py 8 --out work_dirs/results --seed 42
+```
+
+## Training on single GPU
+```
+PYTHONPATH=/home/zahra/Documents/Projects/prototype/3D-MOTR-codes/SOTA_models/ADA-Track-main:$PYTHONPATH \
+python ./tools/train_tracker.py \
+/home/zahra/Documents/Projects/prototype/3D-MOTR-codes/SOTA_models/ADA-Track-main/plugin/configs/ada_track_petr.py \
+--work-dir /home/zahra/Documents/Projects/prototype/3D-MOTR-codes/Reproduced/ADA-Track/work_dirs/train \
+--seed 42
+```
+
 # Sanity Check
 ## Torch
 ```
@@ -68,6 +82,16 @@ mmsegmentation            1.2.2                    pypi_0    pypi
 ## REading consistence info from log file
 ```
 tail -100 work_dirs/dataset_debug.log
+```
+
+## Model registry
+```
+find plugin/track/models -name "*.py" -exec grep -l "@MODELS.register_module()" {} \;
+```
+
+## Finding the closest match across mm libraries
+```
+python -c "import mmdet; print([x for x in dir(mmdet) if 'core' in x.lower() or 'eval' in x.lower()])"
 ```
 
 # 3D Bounding Box Visualization Fixes

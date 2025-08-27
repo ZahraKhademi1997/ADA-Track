@@ -6,7 +6,53 @@
 # Copyright (c) 2022 MARS Lab. All Rights Reserved.
 # ------------------------------------------------------------------------
 
+# Force use of our dataset version instead of SOTA_models
 from __future__ import division
+import sys
+import os
+current_dir = os.path.dirname(os.path.abspath(__file__))
+project_root = os.path.dirname(current_dir)
+sys.path.insert(0, project_root)  # Add our project root first
+
+# Import models early to register them with mmengine registry
+import plugin.track.models
+
+# Import mmdet losses to register them with mmengine registry
+import mmdet.models.losses
+
+# Manually register mmdet losses with global registry
+from mmdet.models.losses import FocalLoss, L1Loss
+from mmengine.registry import MODELS as ENGINE_MODELS
+
+# Register mmdet losses with global registry
+ENGINE_MODELS.register_module(name='FocalLoss', module=FocalLoss)
+ENGINE_MODELS.register_module(name='L1Loss', module=L1Loss)
+
+# Import and register mmdet3d transforms with global registry
+import mmdet3d.datasets.transforms
+from mmdet3d.datasets.transforms import LoadAnnotations3D, LoadMultiViewImageFromFiles
+from mmengine.registry import TRANSFORMS
+
+# Register mmdet3d transforms with global registry
+TRANSFORMS.register_module(name='LoadAnnotations3D', module=LoadAnnotations3D)
+TRANSFORMS.register_module(name='LoadMultiViewImageFromFiles', module=LoadMultiViewImageFromFiles)
+
+# Import local transforms to ensure they're registered
+import plugin.track.datasets.pipelines.mutr_pipelines
+
+# Register local transforms with global mmengine registry
+from plugin.track.datasets.pipelines.mutr_pipelines import (
+    InstanceRangeFilter, FormatBundle3DTrack, FormatBundle3DDetectorBoxes,
+    ScaleMultiViewImage3D, LoadRadarPointsMultiSweeps
+)
+
+# Register with global mmengine registry
+from mmengine.registry import TRANSFORMS as ENGINE_TRANSFORMS
+ENGINE_TRANSFORMS.register_module(name='InstanceRangeFilter', module=InstanceRangeFilter, force=True)
+ENGINE_TRANSFORMS.register_module(name='FormatBundle3DTrack', module=FormatBundle3DTrack, force=True)
+ENGINE_TRANSFORMS.register_module(name='FormatBundle3DDetectorBoxes', module=FormatBundle3DDetectorBoxes, force=True)
+ENGINE_TRANSFORMS.register_module(name='ScaleMultiViewImage3D', module=ScaleMultiViewImage3D, force=True)
+ENGINE_TRANSFORMS.register_module(name='LoadRadarPointsMultiSweeps', module=LoadRadarPointsMultiSweeps, force=True)
 
 import argparse
 import copy
@@ -16,16 +62,58 @@ import os
 import time
 import torch
 import warnings
-from mmcv import Config, DictAction
-from mmcv.runner import get_dist_info, init_dist
+# from mmcv import Config, DictAction
+try:
+     # MMEngine / MMCV 2.x
+     from mmengine.config import Config, DictAction
+except Exception:
+     # Legacy MMCV 1.x fallback
+     from mmcv import Config, DictAction
+     
+# from mmcv.runner import get_dist_info, init_dist
+from mmengine.dist import get_dist_info, init_dist
 from os import path as osp
 
 from mmdet3d import __version__
-from mmdet3d.datasets import build_dataset
-from mmdet3d.models import build_detector
-from mmdet3d.utils import collect_env, get_root_logger
-from mmdet.apis import set_random_seed, train_detector
+# from mmdet3d.datasets import build_dataset
+from mmdet3d.registry import DATASETS  # MMEngine registry
+from torch.utils.data import DataLoader, RandomSampler, SequentialSampler
+from torch.utils.data._utils.collate import default_collate
 
+def build_dataset(cfg):
+    """Build a dataset from its cfg dict via MMEngine registry."""
+    # print(f"🔍 Building dataset with config: {cfg}")
+    dataset = DATASETS.build(cfg)
+    # print(f"🔍 Dataset built: {type(dataset)}")
+    # print(f"🔍 Dataset file: {dataset.__class__.__module__}")
+    return dataset
+
+# from mmdet3d.models import build_detector
+from plugin.track.util.mmdet3d_buiilder import build_detector
+
+from plugin.track.util.t_util import get_root_logger, collect_env
+# from mmdet3d.utils import collect_env, get_root_logger
+# from mmdet.apis import set_random_seed, train_detector
+try:
+    # some MMEngine builds expose it here
+    from mmengine.utils.dl_utils import set_random_seed 
+except Exception:
+    try:
+    # others re-export under mmengine.utils
+         from mmengine.utils import set_random_seed 
+    except Exception:
+         # last-resort: define our own
+         def set_random_seed(seed, deterministic=False):
+             import random, numpy as np, torch
+             random.seed(seed)
+             np.random.seed(seed)
+             torch.manual_seed(seed)
+             if torch.cuda.is_available():
+                 torch.cuda.manual_seed_all(seed)
+             if deterministic:
+                 torch.backends.cudnn.deterministic = True
+                 torch.backends.cudnn.benchmark = False
+# from mmdet.apis import train_detector  # Not used
 from plugin.track.api.train import train_tracker
 
 # small helper to print trainable params
@@ -184,7 +272,9 @@ def main():
         cfg.gpu_ids = range(world_size)
 
     # create work_dir
-    mmcv.mkdir_or_exist(osp.abspath(cfg.work_dir))
+    # mmcv.mkdir_or_exist(osp.abspath(cfg.work_dir))
+    from mmengine.utils import mkdir_or_exist
+    mkdir_or_exist(osp.abspath(cfg.work_dir))
     # dump config
     cfg.dump(osp.join(cfg.work_dir, osp.basename(args.config)))
     # init the logger before other steps

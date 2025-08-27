@@ -4,6 +4,7 @@ import warnings
 from mmengine.registry import Registry, build_from_cfg
 # from mmdet3d.registry import TASK_UTILS as BBOX_CODERS
 from mmdet3d.registry import MODELS
+from mmengine.registry import MODELS as ENGINE_MODELS
 from torch import nn
 
 BACKBONES = Registry('backbone')
@@ -86,7 +87,7 @@ def build_head(cfg):
 
 def build_loss(cfg):
     """Build loss."""
-    return MODELS.build(cfg)
+    return ENGINE_MODELS.build(cfg)
 
 
 def build_detector(cfg, train_cfg=None, test_cfg=None):

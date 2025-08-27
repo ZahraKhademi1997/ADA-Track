@@ -11,6 +11,7 @@ import torch
 
 # from mmdet.core.bbox.builder import BBOX_ASSIGNERS
 from mmdet3d.registry import MODELS
+from mmengine.registry import MODELS as ENGINE_MODELS
 
 # from mmdet.core.bbox.assigners import AssignResult
 from plugin.track.util.mmdet_assigner import AssignResult
@@ -37,6 +38,7 @@ except ImportError:
 
 
 @MODELS.register_module()
+@ENGINE_MODELS.register_module()
 class HungarianAssigner3DTrack(BaseAssigner):
     """Computes one-to-one matching between predictions and ground truth.
     This class computes an assignment between the targets and the predictions

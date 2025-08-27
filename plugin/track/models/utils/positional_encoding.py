@@ -13,7 +13,8 @@ import math
 import torch
 import torch.nn as nn
 # from mmcv.cnn.bricks.transformer import POSITIONAL_ENCODING
-from mmdet3d.registry import MODELS 
+from mmdet3d.registry import MODELS
+from mmengine.registry import MODELS as ENGINE_MODELS 
 
 # from mmcv.runner import BaseModule
 try:
@@ -23,6 +24,7 @@ except Exception:
 
 # @POSITIONAL_ENCODING.register_module()
 @MODELS.register_module()
+@ENGINE_MODELS.register_module()
 class SinePositionalEncoding3D(BaseModule):
     """Position encoding with sine and cosine functions.
     See `End-to-End Object Detection with Transformers
@@ -123,6 +125,7 @@ class SinePositionalEncoding3D(BaseModule):
 
 # @POSITIONAL_ENCODING.register_module()
 @MODELS.register_module()
+@ENGINE_MODELS.register_module()
 class LearnedPositionalEncoding3D(BaseModule):
     """Position embedding with learnable embedding weights.
     Args:

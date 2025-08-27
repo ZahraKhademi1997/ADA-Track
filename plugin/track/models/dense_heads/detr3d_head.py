@@ -23,6 +23,7 @@ from plugin.track.util.mmdet_util import inverse_sigmoid
 
 # from mmdet.models import HEADS
 from mmdet3d.registry import MODELS
+from mmengine.registry import MODELS as ENGINE_MODELS
 # try:
 #     # MMDet 3.x
 #     from mmdet.registry import MODELS as _MMDET_MODELS
@@ -71,6 +72,7 @@ except Exception:
 
 # @HEADS.register_module()
 @MODELS.register_module()
+@ENGINE_MODELS.register_module()
 class DETR3DAssoTrackingHead(nn.Module):
     """Head of DeformDETR3DCamTrack. 
 
